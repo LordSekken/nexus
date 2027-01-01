@@ -106,10 +106,12 @@ export default function AppShell({ bootstrap }: Props) {
         const n = ev.data as NexusNotification | undefined;
         if (n && typeof n.kind === "string") {
           const ns = bootRef.current.settings.notifications;
+          const tone = ns.sound ?? "chime";
+          const vol = ns.soundVolume ?? 70;
           if (n.kind === "dm") {
-            if (ns.dmSounds) playPing("dm");
+            if (ns.dmSounds) playPing("dm", tone, vol);
           } else if (ns.messageSounds) {
-            if (!ns.mentionsOnly || n.kind === "mention" || n.kind === "reply") playPing(n.kind);
+            if (!ns.mentionsOnly || n.kind === "mention" || n.kind === "reply") playPing(n.kind, tone, vol);
           }
           if (ns.desktop) showDesktopNotification(n);
         }

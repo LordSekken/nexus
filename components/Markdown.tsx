@@ -205,9 +205,20 @@ function inline(
       if (em) {
         flush();
         push(
-          <span key={`${keyBase}-em${i}`} title={`:${em.name}:`}>
-            {em.emoji}
-          </span>,
+          em.url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={`${keyBase}-em${i}`}
+              src={em.url}
+              alt={`:${em.name}:`}
+              title={`:${em.name}:`}
+              className="mx-0.5 inline-block h-[1.35em] w-[1.35em] max-w-none align-[-0.3em] object-contain"
+            />
+          ) : (
+            <span key={`${keyBase}-em${i}`} title={`:${em.name}:`}>
+              {em.emoji}
+            </span>
+          ),
         );
         i += emojiMatch[0].length;
         continue;

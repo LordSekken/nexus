@@ -260,7 +260,10 @@ export type Emoji = {
   id: string;
   guildId: string;
   name: string;
+  /** Unicode character, or ":name:" for an uploaded image emoji. */
   emoji: string;
+  /** Uploaded image for a custom emoji (GET /api/files/<id>). */
+  url?: string;
 };
 
 export type Sticker = {
@@ -302,7 +305,19 @@ export type NotificationSettings = {
   messageSounds: boolean;
   dmSounds: boolean;
   unreadBadge: boolean;
+  /** Built-in notification tone: chime | pop | bell | drop | none. */
+  sound?: string;
+  /** Notification sound volume in percent (0-100). */
+  soundVolume?: number;
 };
+
+export const SOUND_TONES: Array<{ id: string; label: string }> = [
+  { id: "chime", label: "Chime" },
+  { id: "pop", label: "Pop" },
+  { id: "bell", label: "Bell" },
+  { id: "drop", label: "Drop" },
+  { id: "none", label: "Silent" },
+];
 
 export type VoiceSettings = {
   inputDevice: string;

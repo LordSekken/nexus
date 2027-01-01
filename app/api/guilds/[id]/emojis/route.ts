@@ -25,8 +25,11 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       if (typeof data.name !== "string" || typeof data.emoji !== "string") return json({ error: "name and emoji required" }, 400);
       return json({ sticker: createSticker(id, { name: data.name, emoji: data.emoji, description: typeof data.description === "string" ? data.description : "" }, actorId(req)) }, 201);
     }
-    if (typeof data.name !== "string" || typeof data.emoji !== "string") return json({ error: "name and emoji required" }, 400);
-    return json({ emoji: createEmoji(id, { name: data.name, emoji: data.emoji }, actorId(req)) }, 201);
+    if (typeof data.name !== "string") return json({ error: "name required" }, 400);
+    const emoji = typeof data.emoji === "string" ? data.emoji : "";
+    const url = typeof data.url === "string" ? data.url : undefined;
+    if (!emoji.trim() && !url) return json({ error: "name and emoji character or uploaded image required" }, 400);
+    return json({ emoji: createEmoji(id, { name: data.name, emoji, url }, actorId(req)) }, 201);
   } catch (e) {
     return errorResponse(e);
   }

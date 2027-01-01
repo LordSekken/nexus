@@ -485,12 +485,25 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
           {recommendedEmojis(boot.emojis, guildId).length > 0 && (
             <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Server emoji</p>
           )}
-          <div className="flex flex-wrap gap-1">
+          <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto scroll-thin" data-testid="emoji-picker-grid">
             {recommendedEmojis(boot.emojis, guildId).map((e) => (
-              <button key={e.id} type="button" title={`:${e.name}:`} onClick={() => setText((t) => `${t}:${e.name}: `)} className="rounded p-1 text-lg hover:bg-hover">
-                {e.emoji}
+              <button
+                key={e.id}
+                type="button"
+                title={`:${e.name}:`}
+                aria-label={`Insert :${e.name}:`}
+                onClick={() => setText((t) => `${t}:${e.name}: `)}
+                className="rounded p-1 text-lg hover:bg-hover"
+              >
+                {e.url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={e.url} alt={`:${e.name}:`} className="h-6 w-6 object-contain" />
+                ) : (
+                  e.emoji
+                )}
               </button>
             ))}
+            <span className="mx-0.5 my-1 h-6 w-px bg-[var(--c-divider)]" aria-hidden />
             {EMOJIS.map((e) => (
               <button key={e} type="button" onClick={() => setText((t) => t + e)} className="rounded p-1 text-lg hover:bg-hover" aria-label={`Insert ${e}`}>
                 {e}
@@ -575,6 +588,6 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
   );
 }
 
-function recommendedEmojis(emojis: { id: string; guildId: string; name: string; emoji: string }[], guildId: string | null) {
-  return emojis.filter((e) => e.guildId === guildId).slice(0, 8);
+function recommendedEmojis(emojis: { id: string; guildId: string; name: string; emoji: string; url?: string }[], guildId: string | null) {
+  return emojis.filter((e) => e.guildId === guildId).slice(0, 24);
 }

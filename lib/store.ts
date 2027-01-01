@@ -38,6 +38,7 @@ import type {
 import { defaultSettings, seed, hoursAgo } from "./seed";
 import { demoPasswordHash } from "./crypto";
 import { publish, hasSubscriber } from "./events";
+import { readUploadMeta, uploadIdFromUrl } from "./uploads";
 import { sendWebPush } from "./push";
 import {
   PERMISSION_KEYS,
@@ -1816,12 +1817,28 @@ export function searchMessages(filtersOrQuery: string | SearchFilters, viewerId 
 /* Emoji / stickers                                                    */
 /* ------------------------------------------------------------------ */
 
-export function createEmoji(guildId: string, input: { name: string; emoji: string }, actorId = ME): Emoji {
+export function createEmoji(guildId: string, input: { name: string; emoji?: string; url?: string }, actorId = ME): Emoji {
   const s = getStore();
   requireGuildPerm(s, guildId, actorId, "MANAGE_EMOJIS");
   const name = (input.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32);
+  if (name.length < 2) throw new ApiError(400, "Emoji name must be 2-32 letters, numbers or _");
+  if (s.emojis.some((e) => e.guildId === guildId && e.name === name)) throw new ApiError(409, `Emoji :${name}: already exists`);
+  const url = typeof input.url === "string" ? input.url.trim() : "";
+  if (url) {
+    const id = uploadIdFromUrl(url);
+    const meta = id ? readUploadMeta(id) : null;
+    if (!meta || !String(meta.type).startsWith("image/")) throw new ApiError(400, "Upload an image first (PNG, JPG, GIF or WEBP)");
+    const maxBytes = 512 * 1024;
+    if (meta.size > maxBytes) throw new ApiError(400, "Emoji images must be 512 KB or smaller");
+    const e: Emoji = { id: nextId(s, "e"), guildId, name, emoji: `:${name}:`, url: `/api/files/${id}` };
+    s.emojis.push(e);
+    addAudit(s, guildId, actorId, "EMOJI_CREATE", `:${name}:`, "uploaded image");
+    persist(s);
+    publish({ type: "emoji.update", guildId });
+    return e;
+  }
   const emoji = (input.emoji ?? "").trim().slice(0, 16);
-  if (!name || !emoji) throw new ApiError(400, "Emoji name and character are required");
+  if (!emoji) throw new ApiError(400, "Emoji needs a character or an uploaded image");
   const e: Emoji = { id: nextId(s, "e"), guildId, name, emoji };
   s.emojis.push(e);
   addAudit(s, guildId, actorId, "EMOJI_CREATE", `:${name}:`);
@@ -1833,8 +1850,11 @@ export function createEmoji(guildId: string, input: { name: string; emoji: strin
 export function deleteEmoji(emojiId: string, guildId: string, actorId = ME): void {
   const s = getStore();
   requireGuildPerm(s, guildId, actorId, "MANAGE_EMOJIS");
+  const gone = s.emojis.find((e) => e.id === emojiId && e.guildId === guildId);
   s.emojis = s.emojis.filter((e) => !(e.id === emojiId && e.guildId === guildId));
+  if (gone) addAudit(s, guildId, actorId, "EMOJI_DELETE", `:${gone.name}:`);
   persist(s);
+  publish({ type: "emoji.update", guildId });
 }
 
 export function createSticker(guildId: string, input: { name: string; emoji: string; description?: string }, actorId = ME): Sticker {

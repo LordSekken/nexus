@@ -6,7 +6,7 @@ import { useApp, type SettingsScreen } from "./AppContext";
 import PermissionMatrix from "./settings/PermissionMatrix";
 import { PERMISSIONS, PERM_GROUPS } from "@/lib/permissions";
 import { shortTime } from "@/lib/client";
-import type { AuditEntry, AutoModConfig, Ban, Invite, Presence , Report } from "@/lib/types";
+import { SOUND_TONES, type AuditEntry, AutoModConfig, Ban, Invite, Presence , Report } from "@/lib/types";
 import { notificationPermission, playPing, requestNotificationPermission, type NotifyPermission } from "./notify";
 
 type Props = {
@@ -461,6 +461,54 @@ function UserScreen({ section }: { section: string }) {
           <Toggle label="Direct message sounds" checked={n.dmSounds} onChange={(v) => void saveSettings({ notifications: { ...n, dmSounds: v } })} />
           <Toggle label="Unread badge" checked={n.unreadBadge} onChange={(v) => void saveSettings({ notifications: { ...n, unreadBadge: v } })} />
         </Card>
+        <Card title="Notification sound">
+          <div data-testid="sound-settings">
+            <p className="mb-2 text-sm text-muted">Pick a built-in tone and set its volume. The tones are made in the browser; no sound files are stored.</p>
+            <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Notification tone">
+              {SOUND_TONES.map((t) => {
+                const active = (n.sound ?? "chime") === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`sound-tone-${t.id}`}
+                    onClick={() => {
+                      void saveSettings({ notifications: { ...n, sound: t.id } });
+                      playPing("mention", t.id, n.soundVolume ?? 70);
+                    }}
+                    className={`rounded-md px-3 py-1.5 text-sm ring-accent ${active ? "bg-accent text-white" : "bg-input text-primary hover:bg-hover"}`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                data-testid="sound-test"
+                onClick={() => playPing("mention", n.sound ?? "chime", n.soundVolume ?? 70)}
+                className={btnAlt}
+              >
+                Play test
+              </button>
+            </div>
+            <Field label={`Volume (${n.soundVolume ?? 70}%)`}>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={n.soundVolume ?? 70}
+                aria-label="Notification sound volume"
+                data-testid="sound-volume"
+                onChange={(e) => void saveSettings({ notifications: { ...n, soundVolume: Number(e.target.value) } })}
+                onMouseUp={(e) => playPing("mention", n.sound ?? "chime", Number((e.target as HTMLInputElement).value))}
+                onTouchEnd={(e) => playPing("mention", n.sound ?? "chime", Number((e.target as HTMLInputElement).value))}
+                className="mt-2 w-full"
+              />
+            </Field>
+            <p className="text-xs text-muted">The sound plays when a mention, reply or DM arrives while Nexus is open.</p>
+          </div>
+        </Card>
         <BrowserNotificationCard />
         <PushCard />
         <InstallCard />
@@ -824,7 +872,12 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
                 .filter((e) => e.guildId === guildId)
                 .map((e) => (
                   <div key={e.id} className="flex items-center gap-3 border-b border-[var(--c-divider)] py-2 last:border-b-0">
-                    <span className="text-2xl">{e.emoji}</span>
+                    {e.url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={e.url} alt={`:${e.name}:`} className="h-8 w-8 object-contain" data-testid={`emoji-img-${e.name}`} />
+                    ) : (
+                      <span className="text-2xl">{e.emoji}</span>
+                    )}
                     <span className="flex-1 text-sm text-primary">:{e.name}:</span>
                     {canEmoji && (
                       <button
@@ -868,16 +921,17 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
           <Card title={isEmoji ? "Add emoji" : "Add sticker"}>
             <div className="flex flex-wrap gap-2">
               <input placeholder="Name (e.g. hype)" value={form.emojiName ?? ""} onChange={(e) => setForm({ ...form, emojiName: e.target.value })} className={`${inputCls} flex-1`} />
-              <input placeholder="Emoji character" value={form.emojiChar ?? ""} onChange={(e) => setForm({ ...form, emojiChar: e.target.value })} className={`${inputCls} w-28`} />
+              <input placeholder="Emoji character" value={form.emojiChar ?? ""} onChange={(e) => setForm({ ...form, emojiChar: e.target.value })} className={`${inputCls} w-28`} aria-label="Emoji character" />
               {!isEmoji && <input placeholder="Description" value={form.emojiDesc ?? ""} onChange={(e) => setForm({ ...form, emojiDesc: e.target.value })} className={`${inputCls} flex-1`} />}
               <button
                 type="button"
                 className={btnCls}
+                data-testid="emoji-add"
                 onClick={async () => {
                   const res = await fetch(`/api/guilds/${guildId}/emojis`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ kind: isEmoji ? "emoji" : "sticker", name: form.emojiName, emoji: form.emojiChar, description: form.emojiDesc }),
+                    body: JSON.stringify({ kind: isEmoji ? "emoji" : "sticker", name: form.emojiName, emoji: form.emojiChar, url: isEmoji ? form.emojiUrl : undefined, description: form.emojiDesc }),
                   });
                   const data = (await res.json().catch(() => ({}))) as { error?: string };
                   if (res.ok) {
@@ -890,6 +944,53 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
                 Add
               </button>
             </div>
+            {isEmoji && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--c-divider)] pt-3">
+                <label className={`${btnAlt} cursor-pointer`}>
+                  {form.emojiUrl ? "Change image" : "Upload image (PNG, JPG, GIF, WEBP, max 512 KB)"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    className="hidden"
+                    data-testid="emoji-upload"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      if (file.size > 512 * 1024) {
+                        toast("Emoji images must be 512 KB or smaller");
+                        return;
+                      }
+                      const fd = new FormData();
+                      fd.append("file", file, file.name);
+                      const up = await fetch("/api/files", { method: "POST", body: fd });
+                      const upData = (await up.json().catch(() => ({}))) as { file?: { url?: string }; error?: string };
+                      if (!up.ok || !upData.file?.url) {
+                        toast(upData.error ?? "Upload failed");
+                        return;
+                      }
+                      const fileUrl = upData.file.url;
+                      setForm((f) => ({
+                        ...f,
+                        emojiUrl: fileUrl,
+                        emojiName: f.emojiName || file.name.replace(/\.[a-z0-9]+$/i, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32),
+                      }));
+                      toast("Image uploaded. Check the name, then press Add.");
+                    }}
+                  />
+                </label>
+                {form.emojiUrl && (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={form.emojiUrl} alt="Emoji preview" className="h-8 w-8 object-contain" data-testid="emoji-upload-preview" />
+                    <button type="button" className="text-xs text-muted hover:text-primary" onClick={() => setForm((f) => ({ ...f, emojiUrl: "" }))}>
+                      Remove image
+                    </button>
+                  </>
+                )}
+                <p className="w-full text-xs text-muted">An emoji can be a character or an uploaded image, not both. Use it as :name: in messages and the emoji picker.</p>
+              </div>
+            )}
           </Card>
         )}
       </div>

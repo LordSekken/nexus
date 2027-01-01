@@ -41,6 +41,8 @@ export function defaultSettings(): UserSettings {
       mentionsOnly: false,
       messageSounds: true,
       dmSounds: true,
+      sound: "chime",
+      soundVolume: 70,
       unreadBadge: true,
     },
     voice: {
