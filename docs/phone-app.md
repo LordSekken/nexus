@@ -17,6 +17,8 @@ store account, opens full screen with its own icon, keeps you signed in (httpOnl
 
 ## Install on a Samsung phone (exact steps)
 
+Get a free https address with `npm run tunnel` (Cloudflare quick tunnel, no account) - see `docs/tunnel.md`.
+
 You need an **https://** address for the phone (or `http://127.0.0.1:3002` only works on the PC
 itself). On plain `http://192.168.x.x` Chrome will not register the service worker, so install,
 offline shell and push do not work. Use a tunnel or host for the phone (see below).

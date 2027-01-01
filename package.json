@@ -9,6 +9,8 @@
     "test": "vitest run",
     "test:phone": "node tests/phone.mjs",
     "check": "node tools/check.mjs",
+    "tunnel": "node tools/tunnel.mjs",
+    "tunnel:check": "node tools/tunnel.mjs --check",
     "test:e2e": "node tests/e2e.mjs",
     "test:load": "node tests/load.mjs"
   },
