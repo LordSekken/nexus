@@ -107,6 +107,12 @@ async function main() {
   const dataOk = !!gid;
   check("screens: test guild with screening and a new member exists", dataOk, gid || JSON.stringify(g.data));
 
+  // A custom server emoji for the Emoji settings, the audit log and the picker.
+  const emojiName = `scrn${String(ts).slice(-5)}`;
+  const emojiRes = await api("POST", "/api/guilds/g-nexus/emojis", { kind: "emoji", name: emojiName, emoji: "🎉" }, { user: "me" });
+  const emojiId = emojiRes.data.emoji?.id;
+  check("screens: custom server emoji created for the screens", !!emojiId, emojiName);
+
   const bot = await startBot();
   const browser = await launch();
   const errors = [];
@@ -342,6 +348,100 @@ async function main() {
     check(`screens ${label}: bot modal opens with the title and input`, modalText.includes("Send feedback") && modalText.includes("What do you think?"), modalText.replace(/\n/g, " ").slice(0, 80));
     await page.locator('[data-testid="bot-modal"] button', { hasText: "Cancel" }).click().catch(() => {});
 
+    // 11. Batch 13 screens: backup/tunnel cards, raid protection, emoji settings, audit log, notification sounds
+    await go();
+    await openChannels(page, mobile);
+    await page.locator('[data-testid="guild-header"]:visible').first().click();
+    await menuClick(page, "Server Settings");
+    await page.waitForSelector('[data-testid="settings-overlay"]', { timeout: 8000 });
+    const goSection = async (text) => {
+      if (mobile) {
+        const back = page.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Back" }).first();
+        if (await back.isVisible().catch(() => false)) {
+          await back.click();
+          await page.waitForSelector('[data-testid="settings-overlay"] nav', { timeout: 6000 });
+        }
+      }
+      await page.locator('[data-testid="settings-overlay"] nav button', { hasText: text }).first().click();
+      await page.waitForTimeout(350);
+    };
+
+    // 11a. Overview: backup/restore card and phone tunnel card
+    if (mobile) {
+      await page.locator('[data-testid="settings-overlay"] nav button', { hasText: "Overview" }).first().click();
+      await page.waitForTimeout(350);
+    }
+    await page.waitForSelector('[data-testid="backup-card"]', { timeout: 8000 });
+    await page.locator('[data-testid="backup-card"]').scrollIntoViewIfNeeded().catch(() => {});
+    await page.waitForTimeout(300);
+    const dataText = (await hasText(page, "backup-card")) + " " + (await hasText(page, "tunnel-card"));
+    await shot(page, `${label}-server-data-cards`);
+    check(
+      `screens ${label}: server overview shows backup and tunnel cards with commands`,
+      dataText.includes("npm run backup") && dataText.includes("npm run restore") && dataText.includes("npm run tunnel"),
+      dataText.replace(/\s+/g, " ").slice(0, 80),
+    );
+
+    // 11b. Raid protection card
+    await goSection("Raid Protection");
+    await page.waitForSelector('[data-testid="raid-settings"]', { timeout: 8000 });
+    await page.locator('[data-testid="raid-settings"]').scrollIntoViewIfNeeded().catch(() => {});
+    await page.waitForTimeout(300);
+    const raidText = await hasText(page, "raid-settings");
+    await shot(page, `${label}-raid-protection`);
+    check(
+      `screens ${label}: raid protection card shows hold joins, account age, invite limit and save`,
+      ["hold new joins", "minimum account age", "join limit per invite", "save raid protection"].every((t) => raidText.toLowerCase().includes(t)),
+      raidText.replace(/\s+/g, " ").slice(0, 80),
+    );
+
+    // 11c. Emoji settings
+    await goSection("Emoji");
+    await page.waitForSelector('[data-testid="emoji-settings"]', { timeout: 8000 });
+    await page.waitForTimeout(300);
+    const emojiText = await hasText(page, "emoji-settings");
+    await page.locator('[data-testid="emoji-upload"]').waitFor({ state: "attached", timeout: 6000 }).catch(() => {});
+    await shot(page, `${label}-emoji-settings`);
+    check(
+      `screens ${label}: emoji settings lists the custom emoji and has an image upload`,
+      emojiText.includes(`:${emojiName}:`) && emojiText.includes("Upload image") && (await page.locator('[data-testid="emoji-add"]').isVisible()),
+      emojiText.replace(/\s+/g, " ").slice(0, 80),
+    );
+
+    // 11d. Audit log screen
+    await goSection("Audit Log");
+    await page.waitForSelector('[data-testid="audit-log-screen"]', { timeout: 8000 });
+    await page.waitForFunction((n) => {
+      const el = document.querySelector('[data-testid="audit-log-screen"]');
+      return !!el && el.innerText.toLowerCase().includes(n);
+    }, emojiName, { timeout: 8000 }).catch(() => {});
+    const auditText = await hasText(page, "audit-log-screen");
+    await shot(page, `${label}-audit-log`);
+    check(
+      `screens ${label}: audit log screen lists entries and shows the emoji create`,
+      auditText.toLowerCase().includes("emoji create") && auditText.includes(emojiName),
+      auditText.replace(/\s+/g, " ").slice(0, 80),
+    );
+    await page.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Close settings" }).last().click();
+    await page.waitForTimeout(300);
+
+    // 11e. Notification sounds (user settings)
+    await openChannels(page, mobile);
+    await page.locator('[aria-label="User settings"]:visible').first().click();
+    await page.waitForSelector('[data-testid="settings-overlay"]', { timeout: 8000 });
+    await page.locator('[data-testid="settings-overlay"] nav button', { hasText: "Notifications" }).first().click();
+    await page.waitForSelector('[data-testid="sound-settings"]', { timeout: 8000 });
+    await page.locator('[data-testid="sound-settings"]').scrollIntoViewIfNeeded().catch(() => {});
+    await page.waitForTimeout(300);
+    const soundText = await hasText(page, "sound-settings");
+    await shot(page, `${label}-notification-sounds`);
+    check(
+      `screens ${label}: notification sound card shows tones, play test and volume`,
+      ["chime", "pop", "bell", "drop", "silent", "play test", "volume"].every((t) => soundText.toLowerCase().includes(t)) && (await page.locator('[data-testid="sound-volume"]').isVisible()),
+      soundText.replace(/\s+/g, " ").slice(0, 80),
+    );
+    await page.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Close settings" }).last().click();
+
     await ctx.close();
 
     // 10. Screening gate (juno has not accepted the new server's rules)
@@ -375,6 +475,7 @@ async function main() {
   // ---------- cleanup test data ----------
   await api("POST", "/api/threads/thread-theme/archive", { archived: false }, { user: "me" });
   if (gid) await api("DELETE", `/api/guilds/${gid}`, undefined, { user: "me" });
+  if (emojiId) await api("DELETE", "/api/guilds/g-nexus/emojis", { id: emojiId, kind: "emoji" }, { user: "me" });
 
   check("screens: no console errors or page errors", errors.length === 0, errors.slice(0, 5).join(" || "));
 

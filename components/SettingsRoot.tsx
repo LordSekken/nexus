@@ -158,26 +158,34 @@ export default function SettingsRoot({ stack, setStack, onClose }: Props) {
     else setStack([next]);
   };
 
-  // Breadcrumbs
+  // Breadcrumbs: one entry per level; a section label appears only where that level ends
+  // (so mobile "section list -> section" reads Settings > Server > Raid Protection, not Settings > Server > Overview > Server > ...).
   const crumbs: Array<{ label: string; index: number }> = [{ label: "Settings", index: 0 }];
+  const leafLabel = (f: SettingsScreen) => {
+    if (f.kind === "user") return labelOf(USER_SECTIONS, f.section);
+    if (f.kind === "guild") return labelOf(GUILD_SECTIONS, f.section);
+    if (f.kind === "channel") return labelOf(CHANNEL_SECTIONS, f.section);
+    if (f.kind === "category") return labelOf(CATEGORY_SECTIONS, f.section);
+    return "";
+  };
   stack.forEach((s, i) => {
+    const prev = i > 0 ? stack[i - 1] : null;
+    const next = i < stack.length - 1 ? stack[i + 1] : null;
     if (s.kind === "user") {
       if (i === 0) crumbs.push({ label: "User Settings", index: i });
-      crumbs.push({ label: labelOf(USER_SECTIONS, s.section), index: i });
     } else if (s.kind === "guild") {
-      crumbs.push({ label: guildName(s.guildId), index: i });
-      crumbs.push({ label: labelOf(GUILD_SECTIONS, s.section), index: i });
+      if (i === 0 || prev?.kind !== "guild") crumbs.push({ label: guildName(s.guildId), index: i });
     } else if (s.kind === "role") {
-      crumbs.push({ label: "Roles", index: i });
+      if (prev?.kind !== "role") crumbs.push({ label: "Roles", index: i });
       crumbs.push({ label: `@${roleName(s.roleId)}`, index: i });
       if (s.sub) crumbs.push({ label: s.sub === "display" ? "Colour & Display" : s.sub === "permissions" ? "Permissions" : "Members", index: i });
+      return;
     } else if (s.kind === "channel") {
-      crumbs.push({ label: `#${channelName(s.channelId)}`, index: i });
-      crumbs.push({ label: labelOf(CHANNEL_SECTIONS, s.section), index: i });
+      if (i === 0 || prev?.kind !== "channel") crumbs.push({ label: `#${channelName(s.channelId)}`, index: i });
     } else if (s.kind === "category") {
-      crumbs.push({ label: catName(s.categoryId), index: i });
-      crumbs.push({ label: labelOf(CATEGORY_SECTIONS, s.section), index: i });
+      if (i === 0 || prev?.kind !== "category") crumbs.push({ label: catName(s.categoryId), index: i });
     }
+    if (i === stack.length - 1 || next?.kind !== s.kind) crumbs.push({ label: leafLabel(s), index: i });
   });
 
   const deduped: Array<{ label: string; index: number }> = [];
@@ -795,6 +803,31 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
             Audit Log
           </button>
         </div>
+        <Card title="Server data and phone link">
+          <div className="grid gap-3 md:grid-cols-2">
+            <div data-testid="backup-card" className="rounded-lg border border-[var(--c-divider)] p-3">
+              <p className="mb-1 text-sm font-semibold text-header">Backup and restore</p>
+              <p className="mb-2 text-xs text-muted">
+                Run these on the PC that hosts Nexus. The backup is one zip of the database, push keys and uploads in
+                <code className="mx-1 rounded bg-input px-1">backups/</code>.
+              </p>
+              <pre className="mb-2 overflow-x-auto rounded bg-input p-2 text-[11px] text-primary scroll-thin">
+{"npm run backup"}
+                <br />
+                {"npm run restore"}
+              </pre>
+              <p className="text-[11px] text-muted">Restore saves the current data to backups/pre-restore-*.zip first. Steps: docs/backup.md</p>
+            </div>
+            <div data-testid="tunnel-card" className="rounded-lg border border-[var(--c-divider)] p-3">
+              <p className="mb-1 text-sm font-semibold text-header">Open Nexus on your phone (free https link)</p>
+              <p className="mb-2 text-xs text-muted">
+                A temporary https address for install, push and calls on your phone. No account, no paid hosting.
+              </p>
+              <pre className="mb-2 overflow-x-auto rounded bg-input p-2 text-[11px] text-primary scroll-thin">npm run tunnel</pre>
+              <p className="text-[11px] text-muted">Keep the window open while you use the phone. The address changes each run. Steps: docs/tunnel.md</p>
+            </div>
+          </div>
+        </Card>
       </div>
     );
   }
@@ -862,7 +895,7 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
   if (screen.section === "emoji" || screen.section === "stickers") {
     const isEmoji = screen.section === "emoji";
     return (
-      <div>
+      <div data-testid={isEmoji ? "emoji-settings" : "sticker-settings"}>
         <PageTitle title={isEmoji ? "Emoji" : "Stickers"} desc={isEmoji ? "Custom emoji for this server. Use them as :name: in messages." : "Big emoji stickers for this server."} />
         <Card title={isEmoji ? "Server emoji" : "Server stickers"}>
           {(isEmoji ? boot.emojis.filter((e) => e.guildId === guildId) : boot.stickers.filter((e) => e.guildId === guildId)).length === 0 && (
@@ -1155,6 +1188,7 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
   if (screen.section === "audit-log") {
     return (
       <div>
+        <div data-testid="audit-log-screen">
         <PageTitle title="Audit Log" desc="Who did what in this server." />
         <Card>
           {audit === null && <p className="text-sm text-muted">Loading…</p>}
@@ -1172,6 +1206,7 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
             </div>
           ))}
         </Card>
+      </div>
       </div>
     );
   }
