@@ -316,7 +316,8 @@ Done in this batch:
 - **Camera video**: camera button in voice controls, local camera tile, remote camera tile per member (screen share takes the tile first when both are on). `tests/phone.mjs` now runs 60/60 layout checks, including three camera checks with fake camera devices in two browser windows. Internet camera calls need the same TURN relay as voice.
 - **Web push** (batch 12): service worker `push` and `notificationclick` handlers, User Settings -> Notifications -> "Push on this device (app closed)" permission and subscribe flow, subscriptions stored per user, server generates and saves a VAPID key pair in `data/push-keys.json` and sends encrypted push (aes128gcm) for mentions, replies and DMs when the user has no open event stream. See `docs/push.md`.
 - **Notifications (batch 12)**: per-server mode All messages / Only @mentions / Mute server (none) in the server menu (`PUT /api/guilds/[id]/notify`, stored in `settings.serverOverrides`); a channel override sits on top of the server mode. Members get a Report button on each member row and a "Report Member" menu item (POST /api/reports targetType member with the guild id). Close DM also works for group DMs: the group DM disappears for that user and reopens when a new message arrives.
-- **Still missing**: native Android app.
+- **Phone app (batch 12)**: installable PWA (manifest with display override, service worker with push handlers, install prompt capture + "Phone app (install Nexus)" card in User Settings -> Notifications). Exact Samsung install steps and hosting/TURN needs are in `docs/phone-app.md`. No native Android wrapper; the PWA is the phone app.
+- **Still missing**: native Android wrapper (not needed: PWA installs from the browser).
 
 ## Next pass (highest value first)
 

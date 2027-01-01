@@ -58,10 +58,10 @@ async function main() {
   await p.goto(URL, { waitUntil: "domcontentloaded" });
   await p.waitForSelector('[data-testid="mobile-bottom-nav"]', { timeout: 20000 });
   await p.waitForSelector('[data-testid="chat-area"]', { timeout: 20000 });
-  await p.waitForSelector("#msg-m1", { timeout: 20000 });
+  await p.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 20000 });
 
   check("phone: bottom navigation is visible", await p.locator('[data-testid="mobile-bottom-nav"]').isVisible());
-  check("phone: chat pane renders messages", await p.locator("#msg-m1").isVisible());
+  check("phone: chat pane renders messages", await p.locator('[data-testid="chat-area"]:visible [id^="msg-"]').first().isVisible());
   check("phone: desktop sidebar is hidden", !(await p.locator('[data-testid="channel-sidebar"]').first().isVisible().catch(() => false)));
 
   const overflow = await p.evaluate(() => ({
@@ -102,7 +102,7 @@ async function main() {
   await p.locator('[data-testid="mobile-tab-chat"]').click();
 
   // context menu as bottom sheet
-  await p.locator("#msg-m13").dispatchEvent("contextmenu", { clientX: 120, clientY: 300 });
+  await p.locator('[data-testid="chat-area"]:visible [id^="msg-"]').last().dispatchEvent("contextmenu", { clientX: 120, clientY: 300 });
   await p.waitForSelector(".ctx-menu", { state: "visible" });
   await p.waitForTimeout(400);
   const menuBox = await p.locator(".ctx-menu").boundingBox();
@@ -143,7 +143,7 @@ async function main() {
   await p.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Close settings" }).last().click();
   await p.locator('[data-testid="mobile-tab-channels"]').click();
   await p.locator('[data-channel-id="general"]:visible').first().click();
-  await p.waitForSelector("#msg-m1", { timeout: 15000 });
+  await p.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 15000 });
 
   // Real file upload: attach a tiny PNG, see the preview, send it, see it in chat
   const TINY_PNG = Buffer.from(
@@ -208,7 +208,7 @@ async function main() {
   d.on("pageerror", (e) => errors.push(`desktop pageerror: ${e.message}`));
   await d.goto(URL, { waitUntil: "domcontentloaded" });
   await d.waitForSelector('[data-testid="chat-area"]', { timeout: 20000 });
-  await d.waitForSelector("#msg-m1", { timeout: 20000 });
+  await d.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 20000 });
   check("desktop: server rail visible", await d.locator('[data-testid="server-rail"]:visible').first().isVisible());
   check("desktop: channel sidebar visible", await d.locator('[data-testid="channel-sidebar"]:visible').first().isVisible());
   check("desktop: member list visible", await d.locator('[data-testid="members-panel"]:visible').first().isVisible());
@@ -356,7 +356,7 @@ async function main() {
     if (m.type() === "error" && !/WebSocket|WebRTC|ICE/.test(m.text())) errors.push(`voice B console: ${m.text()}`);
   });
   await pA.goto(URL, { waitUntil: "domcontentloaded" });
-  await pA.waitForSelector("#msg-m1", { timeout: 20000 });
+  await pA.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 20000 });
   await pA.locator('[data-channel-id="voice-lounge"]:visible').first().click();
   await pA.waitForSelector('[data-testid="voice-join"]', { timeout: 10000 });
   const notJoinedText = await pA.locator('[data-testid="chat-area"]').innerText();
@@ -369,7 +369,7 @@ async function main() {
   check("voice: first member joins and sees their tile and controls", joinedA && (await pA.locator('[data-testid="voice-tile-me"]').isVisible()) && (await pA.locator('[data-testid="voice-leave"]').isVisible()));
 
   await pB.goto(URL, { waitUntil: "domcontentloaded" });
-  await pB.waitForSelector("#msg-m1", { timeout: 20000 });
+  await pB.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 20000 });
   await pB.locator('[data-channel-id="voice-lounge"]:visible').first().click();
   await pB.waitForSelector('[data-testid="voice-join"]', { timeout: 10000 });
   await pB.locator('[data-testid="voice-join"]').click();

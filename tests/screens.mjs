@@ -174,7 +174,7 @@ async function main() {
     attachErrors(page, label);
     const go = async () => {
       await page.goto(URL, { waitUntil: "domcontentloaded" });
-      await page.waitForSelector("#msg-m1", { timeout: 25000 });
+      await page.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 25000 });
     };
     await go();
 
@@ -212,7 +212,7 @@ async function main() {
 
     // 3. Profile popout
     await go();
-    await page.locator('[aria-label="Kai profile"]').first().click();
+    await page.locator('[data-testid="chat-area"]:visible [aria-label$=" profile"]').first().click();
     await page.waitForSelector('[data-testid="profile-joined"]', { timeout: 8000 });
     const profileText = await hasText(page, "profile-joined");
     await page.waitForTimeout(500);
@@ -354,7 +354,7 @@ async function main() {
     const gp = await gctx.newPage();
     attachErrors(gp, `${label}-gate`);
     await gp.goto(URL, { waitUntil: "domcontentloaded" });
-    await gp.waitForSelector("#msg-m1", { timeout: 25000 });
+    await gp.waitForSelector('[data-testid="chat-area"]:visible [id^="msg-"]', { timeout: 25000 });
     await gp.waitForSelector('[data-testid="screening-gate"]', { timeout: 10000 }).catch(() => {});
     const gateText = await hasText(gp, "screening-gate");
     await shot(gp, `${label}-screening-gate`);

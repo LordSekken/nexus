@@ -463,6 +463,7 @@ function UserScreen({ section }: { section: string }) {
         </Card>
         <BrowserNotificationCard />
         <PushCard />
+        <InstallCard />
       </div>
     );
   }
@@ -2729,6 +2730,86 @@ function PushCard() {
               <button type="button" onClick={() => void enable()} disabled={busy || permission === "denied"} className={btnCls} data-testid="push-enable">
                 Turn on push
               </button>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+
+function InstallCard() {
+  const [standalone, setStandalone] = useState(false);
+  const [canInstall, setCanInstall] = useState(false);
+  const [isAndroid, setIsAndroid] = useState(false);
+  const [isIos, setIsIos] = useState(false);
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    const ua = navigator.userAgent;
+    setIsAndroid(/Android/i.test(ua));
+    setIsIos(/iPhone|iPad|iPod/i.test(ua));
+    const check = () => {
+      const media = window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+      setStandalone(media);
+      setCanInstall(!!window.__nexusInstallPrompt);
+    };
+    check();
+    window.addEventListener("nexus-install-change", check);
+    window.addEventListener("appinstalled", check);
+    return () => {
+      window.removeEventListener("nexus-install-change", check);
+      window.removeEventListener("appinstalled", check);
+    };
+  }, []);
+
+  const install = async () => {
+    const prompt = window.__nexusInstallPrompt;
+    if (!prompt) return;
+    await prompt.prompt();
+    const choice = await prompt.userChoice.catch(() => ({ outcome: "dismissed" }));
+    window.__nexusInstallPrompt = null;
+    if (choice.outcome === "accepted") {
+      setDone(true);
+      setStandalone(true);
+    }
+    setCanInstall(false);
+  };
+
+  return (
+    <Card title="Phone app (install Nexus)">
+      <div data-testid="install-card" className="space-y-2 text-sm text-muted">
+        <p>
+          Nexus is an installable web app (PWA). It opens full screen from your home screen, keeps you signed in, and gets push
+          notifications when it is closed. No app store account is needed.
+        </p>
+        {standalone ? (
+          <p className="text-primary" data-testid="install-status">Nexus is installed and running as an app on this device.</p>
+        ) : (
+          <>
+            {canInstall && (
+              <button type="button" onClick={() => void install()} className={btnCls} data-testid="install-app">
+                Install app
+              </button>
+            )}
+            {done && <p className="text-primary">Installed. Open Nexus from your home screen.</p>}
+            <div className="space-y-1">
+              <p className="font-semibold text-primary">Samsung phone (Chrome or Samsung Internet)</p>
+              <ol className="list-decimal space-y-0.5 pl-5">
+                <li>Open the Nexus address in Chrome (or Samsung Internet).</li>
+                <li>Tap the menu: ⋮ in Chrome, or ☰ in Samsung Internet.</li>
+                <li>Tap <b>Add to Home screen</b> (Chrome may say <b>Install app</b>) → <b>Install</b> / <b>Add</b>.</li>
+                <li>Open Nexus from the home screen icon. It has no address bar.</li>
+                <li>For notifications: open Settings → Notifications in the app → Turn on push, and allow notifications.</li>
+              </ol>
+            </div>
+            {(isAndroid || isIos) && !canInstall && (
+              <p>
+                {isIos
+                  ? "iPhone: open the Share menu and tap Add to Home Screen."
+                  : "If the install button does not show, use the browser menu steps above."}
+              </p>
             )}
           </>
         )}
