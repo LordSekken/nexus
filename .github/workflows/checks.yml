@@ -1,0 +1,56 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-build:
+    name: Typecheck, unit/API tests, production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit and API tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  mobile-layout:
+    name: Phone layout check (390x844) on dev build
+    runs-on: ubuntu-latest
+    needs: test-and-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install headless Chromium for the layout check
+        run: npx playwright-core install --with-deps chromium
+      - name: Start Nexus dev build on port 3002
+        run: |
+          npx next dev -p 3002 -H 127.0.0.1 > /tmp/nexus-dev.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:3002/ > /dev/null; then echo "server is ready"; break; fi
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:3002/ > /dev/null
+      - name: Phone and desktop layout check
+        run: npm run test:phone
+        env:
+          NEXUS_URL: http://127.0.0.1:3002
+      - name: Show server log on failure
+        if: failure()
+        run: tail -n 80 /tmp/nexus-dev.log || true
