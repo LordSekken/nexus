@@ -29,6 +29,7 @@ import type {
   Webhook,
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
+import { publish } from "./events";
 import {
   PERMISSION_KEYS,
   getChannelAncestors,
@@ -435,6 +436,7 @@ export function addMessage(input: AddMessageInput): Message {
     webhookId: input.webhookId,
   };
   s.messages.push(msg);
+  const notifStart = s.notifications.length;
   // Notifications for mentioned users, DM recipients and reply targets
   for (const uid of mentions) {
     if (uid === input.authorId || uid === "everyone") continue;
@@ -477,11 +479,13 @@ export function addMessage(input: AddMessageInput): Message {
       read: false,
     });
   }
+  for (const n of s.notifications.slice(notifStart)) publish({ type: "notification", to: [n.userId], data: n });
   // Sender's own mention flag stays cleared for this channel when they post.
   const selfState = s.readStates[input.authorId]?.[ch.id];
   if (selfState) selfState.mentions = 0;
   s.nextId++;
   persist(s);
+  publish({ type: "message.create", guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
   return msg;
 }
 
@@ -499,6 +503,7 @@ export function editMessage(messageId: string, text: string, editorId: string): 
   msg.mentions = parseMentions(s, clean);
   msg.embeds = ch.guildId === null || tracePermission(s, editorId, ch.id, "EMBED_LINKS").effective ? buildEmbeds(clean) : [];
   persist(s);
+  publish({ type: "message.update", guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
   return msg;
 }
 
@@ -514,6 +519,7 @@ export function deleteMessage(messageId: string, editorId: string): void {
   for (const m of s.messages) if (m.replyToId === messageId) m.replyToId = undefined;
   s.notifications = s.notifications.filter((n) => n.messageId !== messageId);
   persist(s);
+  publish({ type: "message.delete", guildId: ch.guildId, channelId: ch.id, data: { messageId, channelId: ch.id } });
 }
 
 export function toggleReaction(messageId: string, emoji: string, userId = ME): Message {
@@ -534,6 +540,7 @@ export function toggleReaction(messageId: string, emoji: string, userId = ME): M
     r.users.push(userId);
   }
   persist(s);
+  publish({ type: "message.reaction", guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
   return msg;
 }
 
@@ -549,6 +556,7 @@ export function setPinned(messageId: string, pinned: boolean, actorId = ME): Mes
   }
   msg.pinned = pinned;
   persist(s);
+  publish({ type: "message.pin", guildId: ch.guildId, channelId: ch.id, data: { messageId, pinned, channelId: ch.id } });
   return msg;
 }
 
@@ -577,6 +585,8 @@ export function setTyping(channelId: string, userId = ME): void {
   const list = g.__nexusTyping.filter((t) => !(t.channelId === channelId && t.userId === userId));
   list.push({ channelId, userId, until: Date.now() + 8000 });
   g.__nexusTyping = list;
+  const ch = s.channels.find((c) => c.id === channelId);
+  publish({ type: "typing", guildId: ch?.guildId ?? null, channelId, data: { channelId, userId, until: Date.now() + 8000 } });
 }
 
 export function getTyping(channelId: string, viewerId = ME): Array<{ id: string; name: string; color: string }> {
@@ -603,6 +613,7 @@ export function setPresence(userId: string, presence: Presence, customStatus?: s
     if (customStatus !== undefined) st.customStatus = customStatus.slice(0, 80);
   }
   persist(s);
+  publish({ type: "presence", data: { member: m } });
   return m;
 }
 
@@ -669,6 +680,7 @@ export function createGuild(input: { name: string; ownerId?: string; icon?: stri
   s.channels.push(ch);
   addAudit(s, id, ownerId, "GUILD_CREATE", name);
   persist(s);
+  publish({ type: "guild.update", guildId: id });
   return guild;
 }
 
@@ -685,6 +697,7 @@ export function updateGuild(guildId: string, patch: Partial<Pick<Guild, "name" |
   if (patch.color !== undefined) guild.color = patch.color.slice(0, 20);
   addAudit(s, guildId, actorId, "GUILD_UPDATE", guild.name);
   persist(s);
+  publish({ type: "guild.update", guildId });
   return guild;
 }
 
@@ -707,6 +720,7 @@ export function deleteGuild(guildId: string, actorId = ME): void {
   s.auditLog = s.auditLog.filter((a) => a.guildId !== guildId);
   for (const bot of s.bots) bot.guildIds = bot.guildIds.filter((id) => id !== guildId);
   persist(s);
+  publish({ type: "guild.delete", guildId });
 }
 
 export function leaveGuild(guildId: string, memberId = ME): void {
@@ -715,6 +729,7 @@ export function leaveGuild(guildId: string, memberId = ME): void {
   if (guild.ownerId === memberId) throw new ApiError(400, "The owner cannot leave the server");
   for (const r of s.roles) if (r.guildId === guildId) r.memberIds = r.memberIds.filter((id) => id !== memberId);
   persist(s);
+  publish({ type: "guild.update", guildId });
 }
 
 export function createChannel(
@@ -746,6 +761,7 @@ export function createChannel(
   s.channels.push(ch);
   addAudit(s, guildId, actorId, "CHANNEL_CREATE", `${type === "voice" ? "🔊" : "#"}${name}`);
   persist(s);
+  publish({ type: "channel.update", guildId });
   return ch;
 }
 
@@ -758,6 +774,7 @@ export function createCategory(guildId: string, name: string, actorId = ME): Cat
   s.categories.push(cat);
   addAudit(s, guildId, actorId, "CATEGORY_CREATE", clean);
   persist(s);
+  publish({ type: "channel.update", guildId });
   return cat;
 }
 
@@ -790,6 +807,7 @@ export function updateChannel(
     ch.categoryId = patch.categoryId;
   }
   persist(s);
+  publish({ type: "channel.update", guildId: ch.guildId });
   return ch;
 }
 
@@ -805,6 +823,7 @@ export function updateCategory(categoryId: string, patch: { name?: string }, act
   }
   addAudit(s, cat.guildId, actorId, "CATEGORY_UPDATE", cat.name);
   persist(s);
+  publish({ type: "channel.update", guildId: cat.guildId });
   return cat;
 }
 
@@ -824,6 +843,7 @@ export function deleteChannel(channelId: string, actorId = ME): void {
   s.invites = s.invites.filter((i) => i.channelId !== channelId);
   addAudit(s, ch.guildId, actorId, "CHANNEL_DELETE", `#${ch.name}`);
   persist(s);
+  publish({ type: "channel.update", guildId: ch.guildId });
 }
 
 export function deleteCategory(categoryId: string, actorId = ME): void {
@@ -836,6 +856,7 @@ export function deleteCategory(categoryId: string, actorId = ME): void {
   s.overwrites = s.overwrites.filter((o) => o.channelId !== categoryId);
   addAudit(s, cat.guildId, actorId, "CATEGORY_DELETE", cat.name);
   persist(s);
+  publish({ type: "channel.update", guildId: cat.guildId });
 }
 
 /* ------------------------------------------------------------------ */
@@ -883,6 +904,7 @@ export function createThread(channelId: string, input: { name: string; messageId
   }
   addAudit(s, parent.guildId!, actorId, "THREAD_CREATE", name);
   persist(s);
+  publish({ type: "thread.create", guildId: parent.guildId, channelId: parent.id, data: { thread } });
   return thread;
 }
 
@@ -894,6 +916,7 @@ export function joinThread(threadId: string, memberId = ME): Channel {
   thread.members ??= [];
   if (!thread.members.includes(memberId)) thread.members.push(memberId);
   persist(s);
+  publish({ type: "thread.update", guildId: thread.guildId, channelId: thread.parentId ?? thread.id, data: { thread } });
   return thread;
 }
 
@@ -927,6 +950,7 @@ export function createRole(guildId: string, input: { name: string; color?: strin
   s.roles.push(role);
   addAudit(s, guildId, actorId, "ROLE_CREATE", role.name);
   persist(s);
+  publish({ type: "permissions.update", guildId });
   return role;
 }
 
@@ -953,6 +977,7 @@ export function updateRole(
     addAudit(s, role.guildId, actorId, "ROLE_UPDATE", role.name, `Permissions: ${role.permissions.length}`);
   }
   persist(s);
+  publish({ type: "permissions.update", guildId: role.guildId });
   return role;
 }
 
@@ -969,6 +994,7 @@ export function deleteRole(roleId: string, actorId = ME): void {
   s.overwrites = s.overwrites.filter((o) => !(o.targetType === "role" && o.targetId === roleId));
   addAudit(s, role.guildId, actorId, "ROLE_DELETE", role.name);
   persist(s);
+  publish({ type: "permissions.update", guildId: role.guildId });
 }
 
 export function setRoleMember(roleId: string, memberId: string, add: boolean, actorId = ME): Role {
@@ -986,6 +1012,7 @@ export function setRoleMember(roleId: string, memberId: string, add: boolean, ac
   }
   addAudit(s, role.guildId, actorId, add ? "ROLE_MEMBER_ADD" : "ROLE_MEMBER_REMOVE", `${role.name} · ${getMember(s, memberId)!.name}`);
   persist(s);
+  publish({ type: "permissions.update", guildId: role.guildId });
   return role;
 }
 
@@ -1041,6 +1068,7 @@ export function setOverwrite(
       : getMember(s, input.targetId)?.name ?? input.targetId;
   addAudit(s, guildId, actorId, "PERMISSION_UPDATE", `${ch ? "#" + ch.name : cat ? cat.name : targetId} · ${targetName}`, `${input.perm} = ${input.state}`);
   persist(s);
+  publish({ type: "permissions.update", guildId });
   return ow ?? null;
 }
 
@@ -1094,6 +1122,7 @@ export function kickMember(guildId: string, memberId: string, reason = "", actor
   for (const ch of s.channels) if (ch.guildId === guildId && ch.members) ch.members = ch.members.filter((id) => id !== memberId);
   addAudit(s, guildId, actorId, "KICK_MEMBER", target.name, reason);
   persist(s);
+  publish({ type: "member.update", guildId });
 }
 
 export function banMember(guildId: string, memberId: string, reason = "", actorId = ME): Ban {
@@ -1110,6 +1139,8 @@ export function banMember(guildId: string, memberId: string, reason = "", actorI
   s.bans.push(ban);
   addAudit(s, guildId, actorId, "BAN_MEMBER", name, reason);
   persist(s);
+  publish({ type: "member.update", guildId });
+  publish({ type: "ban.update", guildId });
   return ban;
 }
 
@@ -1121,6 +1152,7 @@ export function unbanMember(guildId: string, memberId: string, actorId = ME): vo
   s.bans = s.bans.filter((b) => b !== ban);
   addAudit(s, guildId, actorId, "UNBAN_MEMBER", ban.memberName);
   persist(s);
+  publish({ type: "ban.update", guildId });
 }
 
 export function addAudit(s: Store, guildId: string, actorId: string, action: string, target: string, detail?: string): AuditEntry {
@@ -1181,6 +1213,7 @@ export function createInvite(guildId: string, channelId: string, input: { maxUse
   s.invites.push(invite);
   addAudit(s, guildId, actorId, "INVITE_CREATE", `/${code}`, `#${ch.name}`);
   persist(s);
+  publish({ type: "invite.update", guildId });
   return invite;
 }
 
@@ -1192,6 +1225,7 @@ export function deleteInvite(code: string, guildId: string, actorId = ME): void 
   s.invites = s.invites.filter((i) => i !== inv);
   addAudit(s, guildId, actorId, "INVITE_DELETE", `/${code}`);
   persist(s);
+  publish({ type: "invite.update", guildId });
 }
 
 export function resolveInvite(code: string): { invite: Invite; guild: Guild; channel: Channel } {
@@ -1221,6 +1255,7 @@ export function acceptInvite(code: string, memberId = ME): { guild: Guild; chann
     addAudit(s, guild.id, memberId, "MEMBER_JOIN", getMember(s, memberId)?.name ?? memberId, `via /${code}`);
   }
   persist(s);
+  publish({ type: "guild.update", guildId: guild.id });
   return { guild, channel };
 }
 
@@ -1250,6 +1285,7 @@ export function sendFriendRequest(input: { toId?: string; name?: string; fromId?
   if (existing && existing.status !== "declined") return existing;
   const req: FriendRequest = { id: nextId(s, "f"), fromId, toId: target.id, status: "pending", ts: new Date().toISOString() };
   s.friends.push(req);
+  const notifStart = s.notifications.length;
   s.notifications.push({
     id: nextId(s, "n"),
     userId: target.id,
@@ -1261,6 +1297,8 @@ export function sendFriendRequest(input: { toId?: string; name?: string; fromId?
     read: false,
   });
   persist(s);
+  for (const n of s.notifications.slice(notifStart)) publish({ type: "notification", to: [n.userId], data: n });
+  publish({ type: "friend.update", to: [fromId, target.id] });
   return req;
 }
 
@@ -1272,6 +1310,7 @@ export function respondFriendRequest(id: string, accept: boolean, userId = ME): 
   if (req.status !== "pending") throw new ApiError(400, "Request already answered");
   req.status = accept ? "accepted" : "declined";
   persist(s);
+  publish({ type: "friend.update", to: [req.fromId, req.toId] });
   return req;
 }
 
@@ -1282,6 +1321,7 @@ export function removeFriend(userId: string, otherId: string, actorId = ME): voi
     (f) => !((f.fromId === userId && f.toId === otherId) || (f.fromId === otherId && f.toId === userId)),
   );
   persist(s);
+  publish({ type: "friend.update", to: [userId, otherId] });
 }
 
 export function createDm(memberId: string, userId = ME): Channel {
@@ -1303,6 +1343,7 @@ export function createDm(memberId: string, userId = ME): Channel {
   };
   s.channels.push(channel);
   persist(s);
+  publish({ type: "dm.update", channelId: channel.id, data: { channelId: channel.id } });
   return channel;
 }
 
@@ -1325,6 +1366,7 @@ export function createGroupDm(input: { recipientIds: string[]; name?: string; ow
   };
   s.channels.push(channel);
   persist(s);
+  publish({ type: "dm.update", channelId: channel.id, data: { channelId: channel.id } });
   return channel;
 }
 
@@ -1417,6 +1459,7 @@ export function createEmoji(guildId: string, input: { name: string; emoji: strin
   s.emojis.push(e);
   addAudit(s, guildId, actorId, "EMOJI_CREATE", `:${name}:`);
   persist(s);
+  publish({ type: "emoji.update", guildId });
   return e;
 }
 
@@ -1470,6 +1513,7 @@ export function createWebhook(guildId: string, channelId: string, name: string, 
   s.webhooks.push(wh);
   addAudit(s, guildId, actorId, "WEBHOOK_CREATE", clean, `#${ch.name}`);
   persist(s);
+  publish({ type: "webhook.update", guildId });
   return wh;
 }
 
@@ -1481,6 +1525,7 @@ export function deleteWebhook(webhookId: string, actorId = ME): void {
   s.webhooks = s.webhooks.filter((w) => w.id !== webhookId);
   addAudit(s, wh.guildId, actorId, "WEBHOOK_DELETE", wh.name);
   persist(s);
+  publish({ type: "webhook.update", guildId: wh.guildId });
 }
 
 export function executeWebhook(webhookId: string, token: string, body: { content?: string; text?: string; username?: string; embeds?: Embed[] }): Message {
@@ -1546,6 +1591,7 @@ export function createBot(input: { name: string; ownerId?: string; guildId?: str
     if (botRole) botRole.memberIds.push(id);
   }
   persist(s);
+  publish({ type: "bot.update", guildId });
   return bot;
 }
 
@@ -1599,6 +1645,7 @@ export function createCommand(guildId: string, input: { name: string; descriptio
   s.commands.push(cmd);
   addAudit(s, guildId, actorId, "COMMAND_CREATE", `/${name}`);
   persist(s);
+  publish({ type: "command.update", guildId });
   return cmd;
 }
 
@@ -1685,6 +1732,11 @@ export function updateSettings(userId: string, patch: Partial<UserSettings>): Us
     }
   }
   persist(s);
+  publish({ type: "settings.update", to: [userId] });
+  if (patch.status) {
+    const m = getMember(s, userId);
+    if (m) publish({ type: "presence", data: { member: m } });
+  }
   return next;
 }
 

@@ -6,7 +6,7 @@ features and marks them **done**, **partial** or **missing**. It is updated afte
 Legend: **done** = works in the UI and is enforced on the server. **partial** = some of it works,
 or only the API exists. **missing** = not built yet.
 
-Last updated: batch 4 (UI, nested settings, docs, CI).
+Last updated: batch 5 (live push events over SSE for the app and the bot gateway).
 
 ---
 
@@ -115,7 +115,7 @@ Last updated: batch 4 (UI, nested settings, docs, CI).
 | Online / idle / DND / offline states | **done** | Coloured dots in member list, DMs and user panel. |
 | Custom status | **done** | Set in My Account; shown in member list and user panel. |
 | Change own status from user panel | **done** | Click the avatar in the bottom-left panel. |
-| Presence updates live | **partial** | The client polls `/api/bootstrap` every 6 seconds; no WebSocket gateway. |
+| Presence updates live | **done** | Pushed over the SSE stream (`/api/events`); the client refreshes when a presence event arrives. |
 | Activity (playing / watching) | **missing** | — |
 
 ## 10. Voice and video calls
@@ -178,7 +178,7 @@ Last updated: batch 4 (UI, nested settings, docs, CI).
 | Bot can send, react, edit, delete, type, read, search | **done** | Same endpoints as users; permissions enforced by the Bots role. |
 | Incoming webhooks | **done** | Create per channel, `POST /api/webhooks/<id>/<token>` with content and embeds. |
 | Slash commands (built-in + custom) | **done** | Autocomplete in composer, `/shrug`, `/tableflip`, `/flip`, `/me`, `/spoiler`, plus custom commands. |
-| Bot gateway (WebSocket events) | **missing** | Bots must poll messages every few seconds. |
+| Bot gateway (live events) | **done** | `GET /api/events` with the bot bearer token is a Server-Sent Events gateway: message create/update/delete/reaction/pin, typing, presence, channel, role, member, invite, voice frames. No polling. |
 | Interactions / buttons / modals | **missing** | — |
 | Webhook username/avatar override | **missing** | Webhook always posts as its own name. |
 
@@ -232,9 +232,9 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 
 ## Next pass (highest value first)
 
-1. Voice + screen share signalling (WebSocket gateway) so Nexus Screen and calls work in-app.
-2. Real upload endpoint and disk storage for attachments instead of data URLs.
+1. Real upload endpoint and disk storage for attachments instead of data URLs.
 3. Auth: login, password hashing, real 2FA; then per-user sessions instead of the demo user.
-4. Bot gateway (WebSocket) + interaction responses so bots get events instead of polling.
-5. Desktop notifications + sounds wired to the notification settings.
-6. Auto-mod, timeouts, reports; server discovery; invite landing page.
+2. Voice + screen share signalling (WebSocket gateway) so Nexus Screen and calls work in-app.
+3. Bot interaction responses (buttons/menus) on top of the event stream.
+4. Desktop notifications + sounds wired to the notification settings.
+5. Auto-mod, timeouts, reports; server discovery; invite landing page.

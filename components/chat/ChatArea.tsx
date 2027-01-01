@@ -56,14 +56,10 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
     window.dispatchEvent(new Event("nexus:refresh"));
   }, [channel.id, load]);
 
-  // Poll for new messages + typing
+  // Live updates: the app shell forwards SSE channel events as "nexus:channel-event".
   useEffect(() => {
-    const msgTimer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      void load();
-    }, 4000);
-    const typeTimer = setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
+    let typingTimer: ReturnType<typeof setTimeout> | null = null;
+    const loadTyping = async () => {
       try {
         const res = await fetch(`/api/channels/${channel.id}/typing`);
         if (!res.ok) return;
@@ -72,10 +68,22 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
       } catch {
         /* ignore */
       }
-    }, 2500);
+    };
+    const onEvent = (e: Event) => {
+      const ev = (e as CustomEvent).detail as { type?: string; channelId?: string };
+      if (!ev || ev.channelId !== channel.id) return;
+      if (ev.type === "typing") {
+        if (typingTimer) clearTimeout(typingTimer);
+        typingTimer = setTimeout(() => void loadTyping(), 200);
+        return;
+      }
+      if (ev.type && ev.type.startsWith("message.")) void load();
+    };
+    window.addEventListener("nexus:channel-event", onEvent);
+    void loadTyping();
     return () => {
-      clearInterval(msgTimer);
-      clearInterval(typeTimer);
+      window.removeEventListener("nexus:channel-event", onEvent);
+      if (typingTimer) clearTimeout(typingTimer);
     };
   }, [channel.id, load]);
 

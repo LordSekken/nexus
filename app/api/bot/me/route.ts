@@ -30,6 +30,12 @@ export async function GET(req: NextRequest) {
       channels,
       roles,
       commands: listCommands().filter((c) => c.guildId === null || bot.guildIds.includes(c.guildId)),
+      gateway: {
+        url: "/api/events",
+        transport: "Server-Sent Events",
+        auth: "Authorization: Bearer <token>",
+        note: "Connect once and read event: nexus frames; no polling needed.",
+      },
       endpoints: {
         sendMessage: "POST /api/messages { channelId, text }",
         react: "POST /api/messages/react { id, emoji }",

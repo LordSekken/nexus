@@ -70,13 +70,47 @@ export default function AppShell({ bootstrap }: Props) {
     }
   }, [boot.settings.theme, boot.settings.fontScale]);
 
-  // Poll bootstrap for presence, unread counts and notifications
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 6000);
-    return () => clearInterval(t);
+  // Live push events (SSE). Replaces polling: the server sends messages, typing,
+  // presence, channels, roles and notifications as they happen.
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queueRefresh = useCallback(() => {
+    if (refreshTimer.current) return;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      void refresh();
+    }, 120);
   }, [refresh]);
+  useEffect(() => {
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource("/api/events");
+    } catch {
+      return;
+    }
+    es.addEventListener("ready", () => void refresh());
+    es.addEventListener("nexus", (e) => {
+      let ev: { type?: string; channelId?: string | null };
+      try {
+        ev = JSON.parse((e as MessageEvent).data);
+      } catch {
+        return;
+      }
+      if (!ev || typeof ev.type !== "string") return;
+      if (ev.type.startsWith("message.") || ev.type === "typing") {
+        if (ev.channelId) window.dispatchEvent(new CustomEvent("nexus:channel-event", { detail: ev }));
+        if (ev.type !== "typing" && ev.type !== "message.pin") queueRefresh();
+        return;
+      }
+      queueRefresh();
+    });
+    return () => {
+      es?.close();
+      if (refreshTimer.current) {
+        clearTimeout(refreshTimer.current);
+        refreshTimer.current = null;
+      }
+    };
+  }, [refresh, queueRefresh]);
 
   // Keyboard shortcuts + custom events
   useEffect(() => {

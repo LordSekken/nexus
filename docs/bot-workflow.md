@@ -46,9 +46,93 @@ The response gives the bot its identity and everything it may use:
 }
 ```
 
-A wrong or missing token returns `401`.
+A wrong or missing token returns `401`. The handshake also returns a `gateway` block.
 
-## 3. What the bot can do
+## 3. Live events (bot gateway, no polling)
+
+Connect once to the event stream with the same bearer token. It is Server-Sent Events, so any
+HTTP client can read it. The connection stays open and pushes every event the bot is allowed
+to see. Events are scoped: a bot only gets messages and typing from channels it can view,
+and guild events from servers it is in.
+
+```
+GET /api/events
+Authorization: Bearer <token>
+Accept: text/event-stream
+```
+
+Frames:
+
+```
+event: ready
+data: {"actor":"aria","ts":"..."}
+
+event: nexus
+data: {"type":"message.create","ts":"...","guildId":"g-nexus","channelId":"general","data":{"message":{...}}}
+```
+
+Event types:
+
+| Type | When | Data |
+| --- | --- | --- |
+| `message.create` | New message (also webhooks) | `{ message }` |
+| `message.update` | Message edited | `{ message }` |
+| `message.delete` | Message deleted | `{ messageId, channelId }` |
+| `message.reaction` | Reaction added or removed | `{ message }` |
+| `message.pin` | Pin or unpin | `{ messageId, pinned, channelId }` |
+| `typing` | Someone started typing | `{ channelId, userId, until }` |
+| `presence` | Member changed status | `{ member }` |
+| `channel.update` | Channel or category created, edited, deleted | guild id on the frame |
+| `thread.create`, `thread.update` | Thread created or joined | `{ thread }` |
+| `permissions.update` | Role or overwrite changed | guild id on the frame |
+| `guild.update`, `guild.delete` | Server created, edited, left, deleted | guild id on the frame |
+| `member.update`, `ban.update` | Kick, ban, unban | guild id on the frame |
+| `invite.update`, `webhook.update`, `emoji.update`, `command.update` | Config changed | guild id on the frame |
+| `notification` | The bot was mentioned, replied to or got a DM | the notification |
+| `voice.state`, `voice.signal` | Voice room changes and WebRTC signalling | see voice docs |
+
+Example with Node.js 18+ (`fetch` streaming, no packages):
+
+```js
+const BASE = process.env.NEXUS_URL ?? "http://127.0.0.1:3002";
+const TOKEN = process.env.NEXUS_BOT_TOKEN;
+const headers = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+
+const me = await fetch(`${BASE}/api/bot/me`, { headers }).then((r) => r.json());
+
+const res = await fetch(`${BASE}/api/events`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+let buf = "";
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buf += value;
+  let i;
+  while ((i = buf.indexOf("
+
+")) >= 0) {
+    const frame = buf.slice(0, i);
+    buf = buf.slice(i + 2);
+    const event = /^event: (.+)$/m.exec(frame)?.[1];
+    const dataLine = /^data: (.+)$/m.exec(frame)?.[1];
+    if (event !== "nexus" || !dataLine) continue;
+    const ev = JSON.parse(dataLine);
+    if (ev.type === "message.create") {
+      const m = ev.data.message;
+      if (m.authorId === me.bot.id) continue;
+      if (m.text.trim() === "!ping") {
+        await fetch(`${BASE}/api/messages`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ channelId: m.channelId, text: "pong", replyToId: m.id }),
+        });
+      }
+    }
+  }
+}
+```
+
+## 4. What the bot can do
 
 All of these use the same bearer header.
 
@@ -89,25 +173,36 @@ await fetch(`${BASE}/api/messages`, {
   body: JSON.stringify({ channelId: "general", text: "Bot online." }),
 });
 
-// 3. simple poll loop: answer "!ping" with "pong"
-let lastSeen = new Date().toISOString();
-setInterval(async () => {
-  const { messages } = await fetch(`${BASE}/api/messages?channelId=general`, { headers }).then((r) => r.json());
-  for (const m of messages) {
-    if (m.authorId === me.bot.id || m.ts <= lastSeen) continue;
-    if (m.text.trim() === "!ping") {
-      await fetch(`${BASE}/api/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ channelId: "general", text: "pong", replyToId: m.id }),
-      });
-    }
+// 3. realtime loop over the event gateway (SSE) - no polling
+const stream = await fetch(`${BASE}/api/events`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+let buf = "";
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buf += value;
+  let i;
+  while ((i = buf.indexOf("
+
+")) >= 0) {
+    const frame = buf.slice(0, i);
+    buf = buf.slice(i + 2);
+    const dataLine = /^data: (.+)$/m.exec(frame)?.[1];
+    if (!dataLine || frame.startsWith("event: ready")) continue;
+    const ev = JSON.parse(dataLine);
+    if (ev.type !== "message.create") continue;
+    const m = ev.data.message;
+    if (m.authorId === me.bot.id || m.text.trim() !== "!ping") continue;
+    await fetch(`${BASE}/api/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channelId: m.channelId, text: "pong", replyToId: m.id }),
+    });
   }
-  if (messages.length) lastSeen = messages[messages.length - 1].ts;
-}, 3000);
+}
 ```
 
-## 4. Webhooks (one-way posting)
+## 5. Webhooks (one-way posting)
 
 Webhooks post into one channel without a bot account. Create them in **Server Settings →
 Integrations → Webhooks** or **Channel Settings → Webhooks** (needs Manage Webhooks).
@@ -122,7 +217,7 @@ curl -s -X POST http://127.0.0.1:3002/api/webhooks/wh-build/wh-build-token \
 - Bad token → `401`, unknown webhook → `404`.
 - The message shows the webhook's name and colour with a BOT tag.
 
-## 5. Slash commands
+## 6. Slash commands
 
 Built-in: `/shrug`, `/tableflip`, `/flip`, `/me`, `/spoiler`.
 Custom: **Server Settings → Integrations → Slash commands** or
@@ -131,11 +226,9 @@ Custom: **Server Settings → Integrations → Slash commands** or
 Response templates support `{{args}}`, `{{name}}` (caller name) and `{{user}}` (mention).
 The composer autocompletes commands; `POST /api/commands/run` runs one from a bot.
 
-## 6. Not built yet
+## 7. Not built yet
 
-- **Gateway (WebSocket events):** bots poll `/api/messages` every few seconds. A push
-  gateway with `MESSAGE_CREATE` style events is the next bot step.
-- **Interactions:** no buttons, select menus or modals.
+- **Interactions:** no buttons, select menus or modals in replies; the gateway is one-way events combined with normal REST calls.
 - **Webhook overrides:** `username`/avatar per request is accepted in the body but the
   message always shows the webhook's own name.
 - **Discord API compatibility:** the endpoint names and JSON shapes are Nexus-specific.
