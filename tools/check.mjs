@@ -98,6 +98,7 @@ if (built) {
     console.log(`\n=== server: ${note} ===`);
     results.push(["e2e", run("e2e (real accounts + bot gateway)", "node", ["tests/e2e.mjs"])]);
     results.push(["phone", run("phone layout check", "node", ["tests/phone.mjs"])]);
+    results.push(["screens", run("screenshot pass (batch 11 screens)", "node", ["tests/screens.mjs"])]);
   } catch (e) {
     console.error("check: server error:", e.message);
     results.push(["server", false]);

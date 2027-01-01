@@ -21,6 +21,9 @@ type Props = {
 
 export default function ContextMenu({ x, y, items, onClose, header }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  // Opening by long-press on a touch screen: the finger lift sends a synthetic mousedown/touchstart
+  // that would immediately close the menu again. Ignore outside presses for a short moment after open.
+  const openedAt = useRef(Date.now());
   const safeX = typeof x === "number" && Number.isFinite(x) ? x : Math.round(window.innerWidth / 2);
   const safeY = typeof y === "number" && Number.isFinite(y) ? y : Math.round(window.innerHeight / 2);
   const [pos, setPos] = useState({ left: safeX, top: safeY, ready: false });
@@ -39,6 +42,9 @@ export default function ContextMenu({ x, y, items, onClose, header }: Props) {
 
   useEffect(() => {
     const onDown = (e: MouseEvent | TouchEvent) => {
+      const age = Date.now() - openedAt.current;
+      if (e.type === "mousedown" && age < 700) return;
+      if (age < 350) return;
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {

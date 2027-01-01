@@ -451,7 +451,7 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
       )}
 
       {stickerOpen && guildId && (
-        <div className="absolute bottom-12 right-14 z-20 w-60 rounded-xl border border-[var(--c-divider)] surface-float p-2 shadow-xl animate-pop" data-testid="sticker-picker">
+        <div className="mb-1 ml-auto w-60 max-w-full rounded-xl border border-[var(--c-divider)] surface-float p-2 shadow-xl animate-pop" data-testid="sticker-picker">
           <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Server stickers</p>
           <div className="grid max-h-44 grid-cols-4 gap-1 overflow-y-auto scroll-thin">
             {boot.stickers

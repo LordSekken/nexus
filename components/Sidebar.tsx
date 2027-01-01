@@ -443,6 +443,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
                   onTouchEnd={cancelLongPress}
                   onTouchMove={cancelLongPress}
                   onTouchCancel={cancelLongPress}
+                  data-testid={`dm-${c.id}`}
                   aria-current={active ? "page" : undefined}
                   className={`group flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[15px] ring-accent ${
                     active ? "bg-selected text-header" : "text-muted hover-row hover:text-primary"
