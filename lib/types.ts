@@ -162,6 +162,18 @@ export type PermissionOverwrite = {
   deny: string[];
 };
 
+/** Raid protection for new joins. All zeros / false = off. */
+export type RaidSettings = {
+  /** Pause all new joins while a raid is going on. */
+  holdJoins: boolean;
+  /** New accounts must be at least this many days old to join (0 = off). */
+  minAccountAgeDays: number;
+  /** Max joins through ONE invite inside the window (0 = off). */
+  inviteJoinLimit: number;
+  /** Window for inviteJoinLimit, in minutes. */
+  inviteJoinWindowMinutes: number;
+};
+
 export type Guild = {
   id: string;
   name: string;
@@ -172,6 +184,8 @@ export type Guild = {
   createdAt: string;
   /** New-member screening: rules a new member must accept before posting. */
   screening?: { enabled: boolean; rules: string[] };
+  /** Raid protection for joins. */
+  raid?: RaidSettings;
   /** Listed in Server Discovery. */
   discoverable?: boolean;
   tags?: string[];
@@ -215,6 +229,8 @@ export type Invite = {
   maxUses: number; // 0 = unlimited
   expiresAt?: string;
   createdAt: string;
+  /** Recent join times (ISO) used by the per-invite raid rate limit. */
+  joinTimes?: string[];
 };
 
 export type Ban = {

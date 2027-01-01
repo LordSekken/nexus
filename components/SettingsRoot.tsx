@@ -34,6 +34,7 @@ const GUILD_SECTIONS: Array<[string, string]> = [
   ["invites", "Invites"],
   ["moderation", "Moderation"],
   ["screening", "Member Screening"],
+  ["raid", "Raid Protection"],
   ["events", "Events"],
   ["audit-log", "Audit Log"],
   ["integrations", "Integrations"],
@@ -1129,6 +1130,15 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
       <div>
         <PageTitle title="Member Screening" desc="New members must accept your rules before they can post." />
         <ScreeningCard guildId={guildId} />
+      </div>
+    );
+  }
+
+  if (screen.section === "raid") {
+    return (
+      <div>
+        <PageTitle title="Raid Protection" desc="Slow down or stop mass joins during a raid." />
+        <RaidCard guildId={guildId} />
       </div>
     );
   }
@@ -2916,5 +2926,111 @@ function InstallCard() {
         )}
       </div>
     </Card>
+  );
+}
+
+
+function RaidCard({ guildId }: { guildId: string }) {
+  const { boot, refresh, toast } = useApp();
+  const guild = boot.guilds.find((g) => g.id === guildId);
+  const cur = guild?.raid ?? { holdJoins: false, minAccountAgeDays: 0, inviteJoinLimit: 0, inviteJoinWindowMinutes: 10 };
+  const [hold, setHold] = useState(cur.holdJoins);
+  const [age, setAge] = useState(String(cur.minAccountAgeDays));
+  const [limit, setLimit] = useState(String(cur.inviteJoinLimit));
+  const [win, setWin] = useState(String(cur.inviteJoinWindowMinutes));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const r = boot.guilds.find((g) => g.id === guildId)?.raid;
+    setHold(r?.holdJoins ?? false);
+    setAge(String(r?.minAccountAgeDays ?? 0));
+    setLimit(String(r?.inviteJoinLimit ?? 0));
+    setWin(String(r?.inviteJoinWindowMinutes ?? 10));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guildId]);
+
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/guilds/${guildId}/raid`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          holdJoins: hold,
+          minAccountAgeDays: Number(age || 0),
+          inviteJoinLimit: Number(limit || 0),
+          inviteJoinWindowMinutes: Number(win || 10),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        toast(hold ? "Raid protection saved. New joins are on hold." : "Raid protection saved");
+        await refresh();
+      } else toast(data.error ?? "Could not save raid protection");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div data-testid="raid-settings">
+      <Card title="Join protection">
+        <Toggle
+          label="Hold new joins (raid mode)"
+          hint="Pause all new joins to this server while a raid is going on. Invites stop working until you turn this off."
+          checked={hold}
+          onChange={setHold}
+        />
+        {hold && (
+          <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs" role="status">
+            Raid mode is ON. Nobody new can join this server right now.
+          </p>
+        )}
+        <Field label="Minimum account age (days, 0 = off)">
+          <input
+            type="number"
+            min={0}
+            max={365}
+            value={age}
+            data-testid="raid-min-age"
+            onChange={(e) => setAge(e.target.value)}
+            className={`${inputCls} w-28`}
+          />
+        </Field>
+        <p className="mb-3 text-xs text-muted">New accounts younger than this many days cannot join. 7 is a good value during a raid. 0 turns it off.</p>
+        <Field label="Join limit per invite (0 = off)">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              min={0}
+              max={10000}
+              value={limit}
+              aria-label="Joins per invite"
+              data-testid="raid-invite-limit"
+              onChange={(e) => setLimit(e.target.value)}
+              className={`${inputCls} w-24`}
+            />
+            <span className="text-sm text-muted">joins per</span>
+            <input
+              type="number"
+              min={1}
+              max={1440}
+              value={win}
+              aria-label="Window in minutes"
+              data-testid="raid-invite-window"
+              onChange={(e) => setWin(e.target.value)}
+              className={`${inputCls} w-24`}
+            />
+            <span className="text-sm text-muted">minutes, per invite link</span>
+          </div>
+        </Field>
+        <p className="mb-3 text-xs text-muted">When one invite link is used too often (for example a leaked link during a raid), new joins through it are blocked until the window passes.</p>
+        <button type="button" onClick={() => void save()} disabled={busy} className={btnCls} data-testid="raid-save">
+          Save raid protection
+        </button>
+        <p className="mt-2 text-xs text-muted">Every change, and every blocked join, goes to the Audit Log.</p>
+      </Card>
+    </div>
   );
 }

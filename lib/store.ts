@@ -34,6 +34,7 @@ import type {
   TypingEntry,
   UserSettings,
   Webhook,
+  RaidSettings,
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
 import { demoPasswordHash } from "./crypto";
@@ -1530,9 +1531,11 @@ export function getAuditLog(guildId: string, actorId = ME, limit = 50): AuditEnt
   const s = getStore();
   requireGuildPerm(s, guildId, actorId, "VIEW_AUDIT_LOG");
   return s.auditLog
-    .filter((a) => a.guildId === guildId)
-    .sort((a, b) => b.ts.localeCompare(a.ts))
-    .slice(0, limit);
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.guildId === guildId)
+    .sort((a, b) => b.entry.ts.localeCompare(a.entry.ts) || b.index - a.index)
+    .slice(0, limit)
+    .map(({ entry }) => entry);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1593,6 +1596,55 @@ export function resolveInvite(code: string): { invite: Invite; guild: Guild; cha
   return { invite, guild: requireGuild(s, invite.guildId), channel: requireChannel(s, invite.channelId) };
 }
 
+/** Raid protection settings for a server, with defaults filled in. */
+export function getRaidSettings(s: Store, guild: Guild): RaidSettings {
+  const r = guild.raid;
+  return {
+    holdJoins: r?.holdJoins ?? false,
+    minAccountAgeDays: r?.minAccountAgeDays ?? 0,
+    inviteJoinLimit: r?.inviteJoinLimit ?? 0,
+    inviteJoinWindowMinutes: r?.inviteJoinWindowMinutes ?? 10,
+  };
+}
+
+export function setRaidSettings(guildId: string, patch: Partial<RaidSettings>, actorId = ME): RaidSettings {
+  const s = getStore();
+  const guild = requireGuild(s, guildId);
+  requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  const cur = getRaidSettings(s, guild);
+  const int = (v: unknown, min: number, max: number, fallback: number) => {
+    if (v === undefined) return fallback;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new ApiError(400, "Numbers only");
+    return Math.max(min, Math.min(max, Math.round(n)));
+  };
+  const next: RaidSettings = {
+    holdJoins: patch.holdJoins === undefined ? cur.holdJoins : patch.holdJoins === true,
+    minAccountAgeDays: int(patch.minAccountAgeDays, 0, 365, cur.minAccountAgeDays),
+    inviteJoinLimit: int(patch.inviteJoinLimit, 0, 10000, cur.inviteJoinLimit),
+    inviteJoinWindowMinutes: int(patch.inviteJoinWindowMinutes, 1, 1440, cur.inviteJoinWindowMinutes),
+  };
+  guild.raid = next;
+  addAudit(
+    s,
+    guildId,
+    actorId,
+    "RAID_UPDATE",
+    guild.name,
+    `hold joins ${next.holdJoins ? "on" : "off"} · min account age ${next.minAccountAgeDays} day(s) · invite limit ${next.inviteJoinLimit || "off"}${next.inviteJoinLimit ? `/${next.inviteJoinWindowMinutes} min` : ""}`,
+  );
+  persist(s);
+  publish({ type: "guild.update", guildId });
+  return next;
+}
+
+/** Audit a blocked join (raid protection) and persist it so it shows in the audit log. */
+function blockJoin(s: Store, guild: Guild, memberId: string, reason: string): never {
+  addAudit(s, guild.id, memberId, "JOIN_BLOCKED", getMember(s, memberId)?.name ?? memberId, reason);
+  persist(s);
+  throw new ApiError(reason.startsWith("hold") ? 423 : reason.startsWith("invite") ? 429 : 403, reason);
+}
+
 export function acceptInvite(code: string, memberId = ME): { guild: Guild; channel: Channel } {
   const s = getStore();
   const invite = s.invites.find((i) => i.code === code);
@@ -1605,6 +1657,28 @@ export function acceptInvite(code: string, memberId = ME): { guild: Guild; chann
   if (!already) {
     if (invite.expiresAt && invite.expiresAt < new Date().toISOString()) throw new ApiError(410, "Invite expired");
     if (invite.maxUses > 0 && invite.uses >= invite.maxUses) throw new ApiError(410, "Invite has reached its use limit");
+    const raid = getRaidSettings(s, guild);
+    if (raid.holdJoins) {
+      blockJoin(s, guild, memberId, "hold: this server paused new joins (raid protection). Try again later.");
+    }
+    if (raid.minAccountAgeDays > 0) {
+      const member = getMember(s, memberId);
+      const created = member?.createdAt ? new Date(member.createdAt).getTime() : 0;
+      const ageDays = created ? (Date.now() - created) / 86400000 : raid.minAccountAgeDays;
+      if (ageDays < raid.minAccountAgeDays) {
+        blockJoin(s, guild, memberId, `account age: your account must be at least ${raid.minAccountAgeDays} day(s) old to join this server.`);
+      }
+    }
+    if (raid.inviteJoinLimit > 0) {
+      const now = Date.now();
+      const windowMs = Math.max(1, raid.inviteJoinWindowMinutes) * 60000;
+      const recent = (invite.joinTimes ?? []).filter((t) => now - new Date(t).getTime() < windowMs);
+      if (recent.length >= raid.inviteJoinLimit) {
+        invite.joinTimes = recent;
+        blockJoin(s, guild, memberId, `invite rate limit: this invite allows ${raid.inviteJoinLimit} join(s) per ${raid.inviteJoinWindowMinutes} min. Ask for a new invite.`);
+      }
+      invite.joinTimes = [...recent, new Date(now).toISOString()].slice(-200);
+    }
     const everyone = s.roles.find((r) => r.id === guild.id);
     if (everyone) everyone.memberIds = [...new Set([...everyone.memberIds, memberId])];
     invite.uses += 1;
