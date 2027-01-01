@@ -1,16 +1,40 @@
+export type Presence = "online" | "idle" | "dnd" | "offline";
+
 export type Member = {
   id: string;
   name: string;
   color: string; // avatar background
   online: boolean;
+  presence?: Presence;
   bot?: boolean;
-  role?: string;
+  role?: string; // legacy display role
+  roleIds?: string[];
+  status?: string;
+  createdAt?: string;
 };
 
 export type Reaction = {
   emoji: string;
-  count: number;
-  me: boolean; // "me" = the current user (id "me")
+  users: string[];
+};
+
+export type Attachment = {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+  url: string;
+  width?: number;
+  height?: number;
+};
+
+export type Embed = {
+  type: "link" | "image" | "video";
+  url: string;
+  title?: string;
+  description?: string;
+  site?: string;
+  image?: string;
 };
 
 export type Message = {
@@ -18,22 +42,287 @@ export type Message = {
   channelId: string;
   authorId: string;
   text: string;
-  ts: string; // ISO timestamp
+  ts: string;
   editedAt?: string;
-  kind?: "text" | "action"; // action = /me italic message
+  kind?: "text" | "action" | "system";
   reactions: Reaction[];
+  replyToId?: string;
+  pinned?: boolean;
+  attachments: Attachment[];
+  embeds: Embed[];
+  mentions: string[];
+  webhookId?: string;
 };
+
+export type ChannelType = "text" | "voice" | "announcement" | "thread" | "dm" | "group-dm";
 
 export type Channel = {
   id: string;
+  guildId: string | null;
   name: string;
   topic: string;
-  unread: number;
+  type: ChannelType;
+  categoryId?: string | null;
+  parentId?: string | null; // for threads
+  position?: number;
   dm?: boolean;
+  recipientIds?: string[]; // for DM / group DM
+  slowmodeSec?: number;
+  nsfw?: boolean;
+  ownerId?: string; // thread owner / group DM owner
+  members?: string[]; // legacy: unread is now tracked in readStates
+  unread?: number; // legacy field, kept for compatibility
+};
+
+export type Category = {
+  id: string;
+  guildId: string;
+  name: string;
+  position: number;
+};
+
+export type Role = {
+  id: string;
+  guildId: string;
+  name: string;
+  color: string;
+  position: number;
+  permissions: string[];
+  memberIds: string[];
+  hoist: boolean;
+  mentionable: boolean;
+  managed?: boolean;
+};
+
+export type OverwriteTarget = "role" | "member";
+
+export type PermissionOverwrite = {
+  id: string;
+  guildId: string;
+  /** Channel id or category id that this overwrite applies to. */
+  channelId: string;
+  targetType: OverwriteTarget;
+  targetId: string;
+  allow: string[];
+  deny: string[];
+};
+
+export type Guild = {
+  id: string;
+  name: string;
+  icon: string | null; // short text/emoji shown on the server rail
+  color: string;
+  ownerId: string;
+  description: string;
+  createdAt: string;
+};
+
+export type Invite = {
+  code: string;
+  guildId: string;
+  channelId: string;
+  inviterId: string;
+  uses: number;
+  maxUses: number; // 0 = unlimited
+  expiresAt?: string;
+  createdAt: string;
+};
+
+export type Ban = {
+  guildId: string;
+  memberId: string;
+  memberName: string;
+  reason: string;
+  by: string;
+  ts: string;
+};
+
+export type AuditEntry = {
+  id: string;
+  guildId: string;
+  actorId: string;
+  action: string;
+  target: string;
+  detail?: string;
+  ts: string;
+};
+
+export type Webhook = {
+  id: string;
+  guildId: string;
+  channelId: string;
+  name: string;
+  token: string;
+  color: string;
+  createdAt: string;
+  createdBy: string;
+};
+
+export type Bot = {
+  id: string; // member id of the bot
+  name: string;
+  token: string;
+  ownerId: string;
+  guildIds: string[];
+  createdAt: string;
+};
+
+export type Emoji = {
+  id: string;
+  guildId: string;
+  name: string;
+  emoji: string;
+};
+
+export type Sticker = {
+  id: string;
+  guildId: string;
+  name: string;
+  emoji: string;
+  description: string;
+};
+
+export type FriendRequest = {
+  id: string;
+  fromId: string;
+  toId: string;
+  status: "pending" | "accepted" | "declined";
+  ts: string;
+};
+
+export type ReadState = {
+  lastReadTs: string;
+  lastReadId?: string;
+  mentions: number;
+};
+
+export type Notification = {
+  id: string;
+  userId: string;
+  channelId: string;
+  messageId: string;
+  kind: "mention" | "dm" | "reply";
+  text: string;
+  ts: string;
+  read: boolean;
+};
+
+export type NotificationSettings = {
+  desktop: boolean;
+  mentionsOnly: boolean;
+  messageSounds: boolean;
+  dmSounds: boolean;
+  unreadBadge: boolean;
+};
+
+export type VoiceSettings = {
+  inputDevice: string;
+  outputDevice: string;
+  inputVolume: number;
+  outputVolume: number;
+  noiseSuppress: boolean;
+  echoCancel: boolean;
+  inputMode: "voice" | "push";
+};
+
+export type PrivacySettings = {
+  dmFromMembers: "all" | "friends" | "none";
+  readReceipts: boolean;
+  typingIndicator: boolean;
+  friendRequests: boolean;
+};
+
+export type UserSettings = {
+  theme: "dark" | "midnight" | "day" | "nebula";
+  fontScale: number;
+  messageDisplay: "cozy" | "compact";
+  language: string;
+  developerMode: boolean;
+  advancedAutoGain: boolean;
+  showSpoilers: boolean;
+  notifications: NotificationSettings;
+  voice: VoiceSettings;
+  privacy: PrivacySettings;
+  devices: Array<{ id: string; name: string; lastActive: string; current?: boolean }>;
+  twoFactor: { enabled: boolean; method: "totp" | "sms" | "none" };
+  email: string;
+  status: Presence;
+  customStatus: string;
+};
+
+export type SlashCommand = {
+  id: string;
+  guildId: string | null;
+  name: string;
+  description: string;
+  response: string; // supports {{user}}, {{args}}
+  builtin?: boolean;
+  createdBy?: string;
+};
+
+export type TypingEntry = {
+  channelId: string;
+  userId: string;
+  until: number;
+};
+
+export type Store = {
+  guilds: Guild[];
+  categories: Category[];
+  roles: Role[];
+  overwrites: PermissionOverwrite[];
+  channels: Channel[];
+  members: Member[];
+  messages: Message[];
+  invites: Invite[];
+  bans: Ban[];
+  auditLog: AuditEntry[];
+  webhooks: Webhook[];
+  bots: Bot[];
+  emojis: Emoji[];
+  stickers: Sticker[];
+  friends: FriendRequest[];
+  readStates: Record<string, Record<string, ReadState>>; // userId -> channelId -> state
+  notifications: Notification[];
+  settings: Record<string, UserSettings>;
+  commands: SlashCommand[];
+  nextId: number;
 };
 
 export type Bootstrap = {
   channels: Channel[];
   members: Member[];
-  me: string; // current user id
+  me: string;
+  guilds: Guild[];
+  categories: Category[];
+  roles: Role[];
+  overwrites: PermissionOverwrite[];
+  invites: Invite[];
+  bans: Ban[];
+  auditLog: AuditEntry[];
+  webhooks: Webhook[];
+  bots: Bot[];
+  emojis: Emoji[];
+  stickers: Sticker[];
+  friends: FriendRequest[];
+  readStates: Record<string, ReadState>;
+  notifications: Notification[];
+  settings: UserSettings;
+  commands: SlashCommand[];
+  unreadByChannel: Record<string, number>;
+  myGuildIds: string[];
+  /** Effective guild-level permissions for the viewer, by guild id. */
+  guildPermissions: Record<string, string[]>;
+  /** Effective channel permissions for the viewer, by channel id. */
+  channelPermissions: Record<string, string[]>;
+  /** Bans visible to the viewer (only for guilds where they can ban). */
+  myRoleMembership: Record<string, string[]>;
+};
+
+/** Public message shape used by the API: adds the legacy count/me fields. */
+export type MessageView = Omit<Message, "reactions"> & {
+  reactions: Array<{ emoji: string; count: number; me: boolean }>;
+  authorName?: string;
+  authorColor?: string;
+  channelName?: string;
 };

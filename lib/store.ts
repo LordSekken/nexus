@@ -1,13 +1,45 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Channel, Member, Message } from "./types";
-
-type Store = {
-  channels: Channel[];
-  members: Member[];
-  messages: Message[];
-  nextId: number;
-};
+import type {
+  Attachment,
+  AuditEntry,
+  Ban,
+  Bot,
+  Category,
+  Channel,
+  ChannelType,
+  Emoji,
+  Embed,
+  FriendRequest,
+  Guild,
+  Invite,
+  Member,
+  Message,
+  MessageView,
+  Notification,
+  PermissionOverwrite,
+  Presence,
+  ReadState,
+  Role,
+  SlashCommand,
+  Sticker,
+  Store,
+  TypingEntry,
+  UserSettings,
+  Webhook,
+} from "./types";
+import { defaultSettings, seed, hoursAgo } from "./seed";
+import {
+  PERMISSION_KEYS,
+  getChannelAncestors,
+  guildMemberIds,
+  guildPermission,
+  hasPermission,
+  isGuildMember,
+  resolveOverwriteLevel,
+  tracePermission,
+  type PermissionTrace,
+} from "./permissions";
 
 export class ApiError extends Error {
   status: number;
@@ -17,70 +49,9 @@ export class ApiError extends Error {
   }
 }
 
-const HOUR = 3600_000;
-const DAY = 24 * HOUR;
-const DATA_FILE = path.join(process.cwd(), "data", "store.json");
-const ME = "me";
-
-function hoursAgo(h: number): string {
-  return new Date(Date.now() - h * HOUR).toISOString();
-}
-
-function seed(): Store {
-  const channels: Channel[] = [
-    { id: "general", name: "general", topic: "Say hi and hang out", unread: 3 },
-    { id: "dev-log", name: "dev-log", topic: "Ship notes and build logs", unread: 0 },
-    { id: "design", name: "design", topic: "Mockups, fonts, colors", unread: 1 },
-    { id: "memes", name: "memes", topic: "Peak internet culture", unread: 0 },
-    { id: "music", name: "music", topic: "What are you listening to", unread: 0 },
-    { id: "dm-mira", name: "Mira", topic: "", unread: 1, dm: true },
-    { id: "dm-kai", name: "Kai", topic: "", unread: 0, dm: true },
-  ];
-
-  const members: Member[] = [
-    { id: "me", name: "You", color: "#6b8afd", online: true },
-    { id: "aria", name: "Aria", color: "#a78bfa", online: true, bot: true, role: "Bot" },
-    { id: "kai", name: "Kai", color: "#f59e0b", online: true, role: "Admin" },
-    { id: "mira", name: "Mira", color: "#3ecf8e", online: true, role: "Mod" },
-    { id: "Theo", name: "Theo", color: "#ec4899", online: false },
-    { id: "juno", name: "Juno", color: "#22d3ee", online: true },
-    { id: "ravi", name: "Ravi", color: "#f97316", online: false },
-  ];
-
-  const messages: Message[] = [
-    // general
-    { id: "m1", channelId: "general", authorId: "kai", text: "Morning everyone ☀️ new theme dropped last night, try it out", ts: hoursAgo(26), reactions: [{ emoji: "🔥", count: 3, me: false }] },
-    { id: "m2", channelId: "general", authorId: "mira", text: "the nebula one is gorgeous honestly", ts: hoursAgo(25.8), reactions: [{ emoji: "💜", count: 2, me: false }] },
-    { id: "m3", channelId: "general", authorId: "aria", text: "Reminder: standup in 15 minutes. Agenda in #dev-log.", ts: hoursAgo(25.5), reactions: [] },
-    { id: "m4", channelId: "general", authorId: "juno", text: "Can we get custom emoji? I have a whole folder ready", ts: hoursAgo(5), reactions: [{ emoji: "😂", count: 4, me: false }, { emoji: "👍", count: 2, me: true }] },
-    { id: "m5", channelId: "general", authorId: "kai", text: "On the roadmap! Right after reactions and search", ts: hoursAgo(4.7), reactions: [] },
-    { id: "m6", channelId: "general", authorId: "mira", text: "welcome @You — ping us in here if anything looks broken", ts: hoursAgo(0.5), reactions: [{ emoji: "👋", count: 1, me: false }] },
-    // dev-log
-    { id: "m7", channelId: "dev-log", authorId: "kai", text: "Deployed the realtime sync layer. Latency is down to ~40ms p95.", ts: hoursAgo(49), reactions: [{ emoji: "🚀", count: 5, me: false }] },
-    { id: "m8", channelId: "dev-log", authorId: "juno", text: "nice, the typing indicator finally feels instant", ts: hoursAgo(48.5), reactions: [] },
-    { id: "m9", channelId: "dev-log", authorId: "aria", text: "Build #142 passed all checks. 0 errors, 3 warnings (cosmetic).", ts: hoursAgo(20), reactions: [{ emoji: "✅", count: 2, me: false }] },
-    { id: "m10", channelId: "dev-log", authorId: "me", text: "I'll take the warnings cleanup after lunch", ts: hoursAgo(19), reactions: [{ emoji: "🙌", count: 2, me: false }] },
-    // design
-    { id: "m11", channelId: "design", authorId: "mira", text: "New avatar shapes: circle for people, squircle for bots. Thoughts?", ts: hoursAgo(30), reactions: [{ emoji: "🟣", count: 3, me: false }] },
-    { id: "m12", channelId: "design", authorId: "Theo", text: "squircle supremacy", ts: hoursAgo(29.8), reactions: [] },
-    { id: "m13", channelId: "design", authorId: "juno", text: "Also can we bump message radius by 2px? Looks tighter", ts: hoursAgo(2), reactions: [] },
-    // memes
-    { id: "m14", channelId: "memes", authorId: "juno", text: "my code works and I have no idea why", ts: hoursAgo(31), reactions: [{ emoji: "😭", count: 6, me: false }] },
-    { id: "m15", channelId: "memes", authorId: "ravi", text: "devs when the bug disappears after restarting", ts: hoursAgo(7), reactions: [{ emoji: "💀", count: 3, me: false }] },
-    // music
-    { id: "m16", channelId: "music", authorId: "mira", text: "focus playlist for the afternoon — 47 tracks of synth and rain", ts: hoursAgo(12), reactions: [{ emoji: "🎧", count: 4, me: false }] },
-    { id: "m17", channelId: "music", authorId: "kai", text: "drop the link, my playlist is stale", ts: hoursAgo(11.5), reactions: [] },
-    // direct messages
-    { id: "m18", channelId: "dm-mira", authorId: "mira", text: "hey! saw you joined the design channel — welcome", ts: hoursAgo(3), reactions: [] },
-    { id: "m19", channelId: "dm-mira", authorId: "me", text: "thanks! the nebula theme is unreal", ts: hoursAgo(2.9), reactions: [{ emoji: "💜", count: 1, me: false }] },
-    { id: "m20", channelId: "dm-mira", authorId: "mira", text: "right?? I fought for that palette. ping me if you want the custom emoji files", ts: hoursAgo(1), reactions: [] },
-    { id: "m21", channelId: "dm-kai", authorId: "kai", text: "yo, how's the new build treating you?", ts: hoursAgo(8), reactions: [] },
-    { id: "m22", channelId: "dm-kai", authorId: "me", text: "solid so far. one scroll glitch earlier, gone now", ts: hoursAgo(7.8), reactions: [] },
-    { id: "m23", channelId: "dm-kai", authorId: "kai", text: "nice. shout if anything else breaks", ts: hoursAgo(7.5), reactions: [] },
-  ];
-
-  return { channels, members, messages, nextId: 100 };
-}
+const DATA_DIR = process.env.NEXUS_DATA_DIR || path.join(process.cwd(), "data");
+const DATA_FILE = path.join(DATA_DIR, "store.json");
+export const ME = "me";
 
 function load(): Store | null {
   try {
@@ -90,7 +61,9 @@ function load(): Store | null {
       Array.isArray(data.channels) &&
       Array.isArray(data.members) &&
       Array.isArray(data.messages) &&
-      typeof data.nextId === "number"
+      typeof data.nextId === "number" &&
+      Array.isArray(data.guilds) &&
+      Array.isArray(data.roles)
     ) {
       return data as Store;
     }
@@ -105,12 +78,14 @@ function persist(s: Store): void {
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
     fs.writeFileSync(DATA_FILE, JSON.stringify(s));
   } catch {
-    return;
+    /* read-only host: keep working in memory */
   }
 }
 
-// Module-level singleton that survives Next.js dev-server reloads
-const g = globalThis as unknown as { __nexusStore?: Store };
+const g = globalThis as unknown as {
+  __nexusStore?: Store;
+  __nexusTyping?: TypingEntry[];
+};
 
 export function getStore(): Store {
   if (!g.__nexusStore) {
@@ -121,55 +96,408 @@ export function getStore(): Store {
   return g.__nexusStore;
 }
 
-export function getBootstrap(): {
-  channels: Channel[];
-  members: Member[];
-  me: string;
-} {
+/** Test helper: drop the in-memory store and start from a fresh seed (memory only). */
+export function resetStore(memoryOnly = true): Store {
+  g.__nexusStore = seed();
+  g.__nexusTyping = [];
+  if (!memoryOnly) persist(g.__nexusStore);
+  return g.__nexusStore;
+}
+
+export function nextId(s: Store, prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${s.nextId++}`;
+}
+
+export function save(s: Store): void {
+  persist(s);
+}
+
+/* ------------------------------------------------------------------ */
+/* Views                                                               */
+/* ------------------------------------------------------------------ */
+
+export function viewMessage(m: Message, viewerId = ME): MessageView {
+  return {
+    ...m,
+    reactions: m.reactions
+      .filter((r) => r.users.length > 0)
+      .map((r) => ({ emoji: r.emoji, count: r.users.length, me: r.users.includes(viewerId) })),
+  };
+}
+
+export function getMember(s: Store, id: string): Member | undefined {
+  return s.members.find((m) => m.id === id);
+}
+
+export function getGuild(s: Store, id: string): Guild {
+  const guild = s.guilds.find((x) => x.id === id);
+  if (!guild) throw new ApiError(404, "Guild not found");
+  return guild;
+}
+
+export function getChannel(s: Store, id: string): Channel {
+  const ch = s.channels.find((c) => c.id === id);
+  if (!ch) throw new ApiError(404, "Channel not found");
+  return ch;
+}
+
+function touchMember(m: Member): void {
+  if (m.online) m.presence = m.presence && m.presence !== "offline" ? m.presence : "online";
+}
+
+/* ------------------------------------------------------------------ */
+/* Mentions, embeds, attachments                                       */
+/* ------------------------------------------------------------------ */
+
+export function parseMentions(s: Store, text: string): string[] {
+  const out = new Set<string>();
+  const byId = /<@!?([a-zA-Z0-9_-]+)>/g;
+  let match: RegExpExecArray | null;
+  while ((match = byId.exec(text))) {
+    if (s.members.some((m) => m.id === match![1])) out.add(match![1]);
+  }
+  if (/\B@everyone\b/.test(text) || /\B@here\b/.test(text)) out.add("everyone");
+  for (const m of s.members) {
+    if (m.id === ME) continue;
+    if (new RegExp(`(^|\\s)@${m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-zA-Z0-9_])`, "i").test(text)) {
+      out.add(m.id);
+    }
+  }
+  return [...out];
+}
+
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[*_~|>]+/g, " ")
+    .replace(/<@!?[^>]+>/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildEmbeds(text: string): Embed[] {
+  const embeds: Embed[] = [];
+  const urls = text.match(/https?:\/\/[^\s<>()]+/g) ?? [];
+  for (const raw of urls.slice(0, 3)) {
+    const url = raw.replace(/[.,;!?]+$/, "");
+    if (/\.(png|jpe?g|gif|webp)(\?.*)?$/i.test(url)) {
+      embeds.push({ type: "image", url, image: url, title: url.split("/").pop() });
+    } else if (/\.(mp4|webm)(\?.*)?$/i.test(url)) {
+      embeds.push({ type: "video", url, title: url.split("/").pop() });
+    } else {
+      let host = "";
+      try {
+        host = new URL(url).hostname;
+      } catch {
+        host = url;
+      }
+      embeds.push({ type: "link", url, site: host, title: host + (new URL(url).pathname !== "/" ? new URL(url).pathname : "") });
+    }
+  }
+  return embeds;
+}
+
+export function normalizeAttachments(input: unknown): Attachment[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((a): a is Record<string, unknown> => !!a && typeof a === "object")
+    .slice(0, 10)
+    .map((a, i) => {
+      const name = String(a.name ?? "file").slice(0, 120);
+      const type = String(a.type ?? "application/octet-stream").slice(0, 80);
+      const size = Math.max(0, Number(a.size ?? 0) || 0);
+      const url = typeof a.url === "string" && /^(https?:|\/api\/files\/)/.test(a.url)
+        ? a.url
+        : `data:${type};base64,`;
+      return {
+        id: typeof a.id === "string" ? a.id : `att-${Date.now().toString(36)}-${i}`,
+        name,
+        size,
+        type,
+        url,
+        width: typeof a.width === "number" ? a.width : undefined,
+        height: typeof a.height === "number" ? a.height : undefined,
+      };
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* Access + bootstrap                                                  */
+/* ------------------------------------------------------------------ */
+
+export function canAccessChannel(s: Store, memberId: string, channelId: string): boolean {
+  const ch = s.channels.find((c) => c.id === channelId);
+  if (!ch) return false;
+  if (!ch.guildId) {
+    if (ch.dm || ch.type === "dm" || ch.type === "group-dm") {
+      return (ch.recipientIds ?? []).includes(memberId);
+    }
+    return false;
+  }
+  if (!isGuildMember(s, ch.guildId, memberId)) return false;
+  if (ch.type === "thread") {
+    if (ch.members && !ch.members.includes(memberId) && !guildPermission(s, ch.guildId, memberId, "MANAGE_THREADS")) {
+      // thread visibility follows parent channel; membership is a soft filter
+    }
+    if (ch.parentId && !hasPermission(s, memberId, ch.parentId, "VIEW_CHANNEL")) return false;
+  }
+  return tracePermission(s, memberId, channelId, "VIEW_CHANNEL").effective;
+}
+
+export function requireChannel(s: Store, channelId: string): Channel {
+  const ch = s.channels.find((c) => c.id === channelId);
+  if (!ch) throw new ApiError(404, "Channel not found");
+  return ch;
+}
+
+export function requireGuild(s: Store, guildId: string): Guild {
+  return getGuild(s, guildId);
+}
+
+export function requireGuildMember(s: Store, guildId: string, memberId: string): void {
+  if (!isGuildMember(s, guildId, memberId)) throw new ApiError(403, "Not a member of this server");
+}
+
+export function requireChannelAccess(s: Store, channelId: string, memberId: string): Channel {
+  const ch = requireChannel(s, channelId);
+  if (!canAccessChannel(s, memberId, channelId)) throw new ApiError(403, "You cannot view this channel");
+  return ch;
+}
+
+export function requireChannelPerm(s: Store, channelId: string, memberId: string, perm: string): Channel {
+  const ch = requireChannel(s, channelId);
+  if (!canAccessChannel(s, memberId, channelId)) throw new ApiError(403, "You cannot view this channel");
+  if (!tracePermission(s, memberId, channelId, perm).effective) {
+    throw new ApiError(403, `Missing permission: ${perm}`);
+  }
+  return ch;
+}
+
+export function requireGuildPerm(s: Store, guildId: string, memberId: string, perm: string): Guild {
+  const guild = requireGuild(s, guildId);
+  requireGuildMember(s, guildId, memberId);
+  if (!guildPermission(s, guildId, memberId, perm)) throw new ApiError(403, `Missing permission: ${perm}`);
+  return guild;
+}
+
+export function getUnreadMap(s: Store, memberId: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const states = s.readStates[memberId] ?? {};
+  for (const ch of s.channels) {
+    if (!canAccessChannel(s, memberId, ch.id)) continue;
+    const state = states[ch.id];
+    const last = state?.lastReadTs ?? "1970-01-01T00:00:00.000Z";
+    let count = 0;
+    for (const m of s.messages) {
+      if (m.channelId !== ch.id) continue;
+      if (m.authorId === memberId) continue;
+      if (m.ts > last) count++;
+    }
+    out[ch.id] = count;
+  }
+  return out;
+}
+
+export function getThreadsForChannel(s: Store, channelId: string): Channel[] {
+  return s.channels.filter((c) => c.type === "thread" && c.parentId === channelId);
+}
+
+export function getBootstrap(viewerId = ME) {
   const s = getStore();
-  return { channels: s.channels, members: s.members, me: ME };
+  const userId = s.members.some((m) => m.id === viewerId) ? viewerId : ME;
+  const settings = getSettings(s, userId);
+  const guildPermissions: Record<string, string[]> = {};
+  for (const guild of s.guilds) {
+    guildPermissions[guild.id] = PERMISSION_KEYS.filter((k) => guildPermission(s, guild.id, userId, k));
+  }
+  const channelPermissions: Record<string, string[]> = {};
+  for (const ch of s.channels) {
+    if (!ch.guildId) {
+      channelPermissions[ch.id] = (ch.recipientIds ?? []).includes(userId) ? [...PERMISSION_KEYS] : [];
+    } else if (isGuildMember(s, ch.guildId, userId)) {
+      channelPermissions[ch.id] = PERMISSION_KEYS.filter((k) => tracePermission(s, userId, ch.id, k).effective);
+    } else {
+      channelPermissions[ch.id] = [];
+    }
+  }
+  const myRoleMembership: Record<string, string[]> = {};
+  for (const r of s.roles) {
+    if (r.memberIds.includes(userId)) myRoleMembership[r.id] = [...r.memberIds];
+  }
+  return {
+    channels: s.channels,
+    members: s.members,
+    me: userId,
+    guilds: s.guilds,
+    categories: s.categories,
+    roles: s.roles,
+    overwrites: s.overwrites,
+    invites: s.invites,
+    bans: s.bans,
+    auditLog: s.auditLog,
+    webhooks: s.webhooks,
+    bots: s.bots,
+    emojis: s.emojis,
+    stickers: s.stickers,
+    friends: s.friends,
+    readStates: s.readStates[userId] ?? {},
+    notifications: s.notifications.filter((n) => n.userId === userId),
+    settings,
+    commands: s.commands,
+    unreadByChannel: getUnreadMap(s, userId),
+    myGuildIds: s.guilds.filter((g0) => isGuildMember(s, g0.id, userId)).map((g0) => g0.id),
+    guildPermissions,
+    channelPermissions,
+    myRoleMembership,
+  };
 }
 
-export function getMessages(channelId: string): Message[] {
-  return getStore()
-    .messages.filter((m) => m.channelId === channelId)
-    .sort((a, b) => a.ts.localeCompare(b.ts));
+/* ------------------------------------------------------------------ */
+/* Messages                                                            */
+/* ------------------------------------------------------------------ */
+
+export function getMessages(channelId: string, viewerId = ME): MessageView[] {
+  const s = getStore();
+  return s.messages
+    .filter((m) => m.channelId === channelId)
+    .sort((a, b) => a.ts.localeCompare(b.ts))
+    .map((m) => viewMessage(m, viewerId));
 }
 
-export function addMessage(input: {
+export function getPinnedMessages(channelId: string, viewerId = ME): MessageView[] {
+  return getMessages(channelId, viewerId).filter((m) => m.pinned);
+}
+
+export type AddMessageInput = {
   channelId: string;
   authorId: string;
   text: string;
   kind?: "text" | "action";
-}): Message {
+  replyToId?: string;
+  attachments?: unknown;
+  webhookId?: string;
+  /** Skip permission checks (used by webhook execution after its own check). */
+  trusted?: boolean;
+};
+
+export function addMessage(input: AddMessageInput): Message {
   const s = getStore();
+  const ch = requireChannel(s, input.channelId);
+  if (!input.trusted) {
+    if (ch.type === "voice") throw new ApiError(400, "Cannot send messages to a voice channel");
+    requireChannelPerm(s, input.channelId, input.authorId, "SEND_MESSAGES");
+  }
+  const text = (input.text ?? "").trim().slice(0, 4000);
+  const attachments = normalizeAttachments(input.attachments);
+  if (!text && attachments.length === 0) throw new ApiError(400, "Message text or an attachment is required");
+  if (attachments.length > 0 && !input.trusted) {
+    requireChannelPerm(s, input.channelId, input.authorId, "ATTACH_FILES");
+  }
+  if (input.replyToId) {
+    const parent = s.messages.find((m) => m.id === input.replyToId && m.channelId === input.channelId);
+    if (!parent) throw new ApiError(404, "Reply target not found in this channel");
+  }
+  // Slowmode check (moderators bypass)
+  if (!input.trusted && ch.slowmodeSec && ch.slowmodeSec > 0 && ch.guildId) {
+    const canManage = guildPermission(s, ch.guildId, input.authorId, "MANAGE_MESSAGES");
+    if (!canManage) {
+      const last = [...s.messages]
+        .filter((m) => m.channelId === ch.id && m.authorId === input.authorId)
+        .sort((a, b) => b.ts.localeCompare(a.ts))[0];
+      if (last && Date.now() - new Date(last.ts).getTime() < ch.slowmodeSec * 1000) {
+        const wait = Math.ceil((ch.slowmodeSec * 1000 - (Date.now() - new Date(last.ts).getTime())) / 1000);
+        throw new ApiError(429, `Slowmode: wait ${wait}s`);
+      }
+    }
+  }
+  const mentions = parseMentions(s, text);
+  if (mentions.includes("everyone") && ch.guildId && !input.trusted) {
+    if (!guildPermission(s, ch.guildId, input.authorId, "MENTION_EVERYONE")) {
+      const idx = mentions.indexOf("everyone");
+      mentions.splice(idx, 1);
+    }
+  }
+  const embeds = ch.guildId === null || tracePermission(s, input.authorId, ch.id, "EMBED_LINKS").effective ? buildEmbeds(text) : [];
   const msg: Message = {
     id: `m${s.nextId++}`,
     channelId: input.channelId,
     authorId: input.authorId,
-    text: input.text,
+    text,
     ts: new Date().toISOString(),
     kind: input.kind,
     reactions: [],
+    replyToId: input.replyToId,
+    attachments,
+    embeds,
+    mentions,
+    webhookId: input.webhookId,
   };
   s.messages.push(msg);
+  // Notifications for mentioned users, DM recipients and reply targets
+  for (const uid of mentions) {
+    if (uid === input.authorId || uid === "everyone") continue;
+    s.notifications.push({
+      id: nextId(s, "n"),
+      userId: uid,
+      channelId: ch.id,
+      messageId: msg.id,
+      kind: "mention",
+      text: `${getMember(s, input.authorId)?.name ?? "Someone"} mentioned you in ${ch.guildId ? `#${ch.name}` : "a DM"}`,
+      ts: msg.ts,
+      read: false,
+    });
+  }
+  if (ch.guildId === null) {
+    for (const uid of ch.recipientIds ?? []) {
+      if (uid === input.authorId) continue;
+      s.notifications.push({
+        id: nextId(s, "n"),
+        userId: uid,
+        channelId: ch.id,
+        messageId: msg.id,
+        kind: "dm",
+        text: `New message from ${getMember(s, input.authorId)?.name ?? "Someone"} in ${ch.dm ? `@${ch.name}` : ch.name}`,
+        ts: msg.ts,
+        read: false,
+      });
+    }
+  }
+  const replyTarget = input.replyToId ? s.messages.find((m) => m.id === input.replyToId) : null;
+  if (replyTarget && replyTarget.authorId !== input.authorId) {
+    s.notifications.push({
+      id: nextId(s, "n"),
+      userId: replyTarget.authorId,
+      channelId: ch.id,
+      messageId: msg.id,
+      kind: "reply",
+      text: `${getMember(s, input.authorId)?.name ?? "Someone"} replied to you in ${ch.guildId ? `#${ch.name}` : "a DM"}`,
+      ts: msg.ts,
+      read: false,
+    });
+  }
+  // Sender's own mention flag stays cleared for this channel when they post.
+  const selfState = s.readStates[input.authorId]?.[ch.id];
+  if (selfState) selfState.mentions = 0;
+  s.nextId++;
   persist(s);
   return msg;
 }
 
-export function editMessage(
-  messageId: string,
-  text: string,
-  editorId: string,
-): Message {
+export function editMessage(messageId: string, text: string, editorId: string): Message {
   const s = getStore();
   const msg = s.messages.find((m) => m.id === messageId);
   if (!msg) throw new ApiError(404, "Message not found");
-  if (msg.authorId !== editorId) {
-    throw new ApiError(403, "You can only edit your own messages");
-  }
-  msg.text = text;
+  const ch = requireChannel(s, msg.channelId);
+  const canManage = !!ch.guildId && guildPermission(s, ch.guildId, editorId, "MANAGE_MESSAGES");
+  if (msg.authorId !== editorId && !canManage) throw new ApiError(403, "You can only edit your own messages");
+  const clean = text.trim().slice(0, 4000);
+  if (!clean) throw new ApiError(400, "Message text is required");
+  msg.text = clean;
   msg.editedAt = new Date().toISOString();
+  msg.mentions = parseMentions(s, clean);
+  msg.embeds = ch.guildId === null || tracePermission(s, editorId, ch.id, "EMBED_LINKS").effective ? buildEmbeds(clean) : [];
   persist(s);
   return msg;
 }
@@ -178,91 +506,1192 @@ export function deleteMessage(messageId: string, editorId: string): void {
   const s = getStore();
   const msg = s.messages.find((m) => m.id === messageId);
   if (!msg) throw new ApiError(404, "Message not found");
-  if (msg.authorId !== editorId) {
-    throw new ApiError(403, "You can only delete your own messages");
-  }
+  const ch = requireChannel(s, msg.channelId);
+  const canManage = !!ch.guildId && guildPermission(s, ch.guildId, editorId, "MANAGE_MESSAGES");
+  if (msg.authorId !== editorId && !canManage) throw new ApiError(403, "You can only delete your own messages");
   s.messages = s.messages.filter((m) => m.id !== messageId);
+  // Also remove replies' dangling links
+  for (const m of s.messages) if (m.replyToId === messageId) m.replyToId = undefined;
+  s.notifications = s.notifications.filter((n) => n.messageId !== messageId);
   persist(s);
 }
 
-export function toggleReaction(
-  messageId: string,
-  emoji: string,
-): Message | null {
+export function toggleReaction(messageId: string, emoji: string, userId = ME): Message {
   const s = getStore();
   const msg = s.messages.find((m) => m.id === messageId);
-  if (!msg) return null;
-  const r = msg.reactions.find((x) => x.emoji === emoji);
+  if (!msg) throw new ApiError(404, "Message not found");
+  const ch = requireChannel(s, msg.channelId);
+  if (ch.guildId) requireChannelPerm(s, ch.id, userId, "ADD_REACTIONS");
+  else if (!canAccessChannel(s, userId, ch.id)) throw new ApiError(403, "You cannot view this channel");
+  const clean = emoji.slice(0, 32);
+  const r = msg.reactions.find((x) => x.emoji === clean);
   if (!r) {
-    msg.reactions.push({ emoji, count: 1, me: true });
-  } else if (r.me) {
-    r.me = false;
-    r.count -= 1;
-    if (r.count <= 0) msg.reactions = msg.reactions.filter((x) => x !== r);
+    msg.reactions.push({ emoji: clean, users: [userId] });
+  } else if (r.users.includes(userId)) {
+    r.users = r.users.filter((u) => u !== userId);
+    if (r.users.length === 0) msg.reactions = msg.reactions.filter((x) => x !== r);
   } else {
-    r.me = true;
-    r.count += 1;
+    r.users.push(userId);
   }
   persist(s);
   return msg;
 }
 
-export function createDm(memberId: string): Channel {
+export function setPinned(messageId: string, pinned: boolean, actorId = ME): Message {
   const s = getStore();
-  const member = s.members.find((m) => m.id === memberId && m.id !== ME);
-  if (!member) throw new ApiError(404, "Member not found");
+  const msg = s.messages.find((m) => m.id === messageId);
+  if (!msg) throw new ApiError(404, "Message not found");
+  const ch = requireChannel(s, msg.channelId);
+  if (ch.guildId) {
+    requireChannelPerm(s, ch.id, actorId, pinned ? "PIN_MESSAGES" : "MANAGE_MESSAGES");
+  } else if (!canAccessChannel(s, actorId, ch.id)) {
+    throw new ApiError(403, "You cannot view this channel");
+  }
+  msg.pinned = pinned;
+  persist(s);
+  return msg;
+}
+
+/* ------------------------------------------------------------------ */
+/* Read state, typing, presence                                        */
+/* ------------------------------------------------------------------ */
+
+export function markRead(channelId: string, userId = ME): ReadState {
+  const s = getStore();
+  requireChannel(s, channelId);
+  s.readStates[userId] ??= {};
+  const state: ReadState = { lastReadTs: new Date().toISOString(), lastReadId: undefined, mentions: 0 };
+  s.readStates[userId][channelId] = state;
+  // Mark notifications for this channel read
+  for (const n of s.notifications) if (n.userId === userId && n.channelId === channelId) n.read = true;
+  persist(s);
+  return state;
+}
+
+export function setTyping(channelId: string, userId = ME): void {
+  const s = getStore();
+  if (!canAccessChannel(s, userId, channelId)) return;
+  const settings = getSettings(s, userId);
+  if (!settings.privacy.typingIndicator) return;
+  g.__nexusTyping ??= [];
+  const list = g.__nexusTyping.filter((t) => !(t.channelId === channelId && t.userId === userId));
+  list.push({ channelId, userId, until: Date.now() + 8000 });
+  g.__nexusTyping = list;
+}
+
+export function getTyping(channelId: string, viewerId = ME): Array<{ id: string; name: string; color: string }> {
+  const s = getStore();
+  const now = Date.now();
+  g.__nexusTyping = (g.__nexusTyping ?? []).filter((t) => t.until > now);
+  return g.__nexusTyping
+    .filter((t) => t.channelId === channelId && t.userId !== viewerId)
+    .map((t) => getMember(s, t.userId))
+    .filter((m): m is Member => !!m)
+    .map((m) => ({ id: m.id, name: m.name, color: m.color }));
+}
+
+export function setPresence(userId: string, presence: Presence, customStatus?: string): Member {
+  const s = getStore();
+  const m = getMember(s, userId);
+  if (!m) throw new ApiError(404, "Member not found");
+  m.presence = presence;
+  m.online = presence !== "offline";
+  if (customStatus !== undefined) m.status = customStatus.slice(0, 80);
+  if (userId === ME) {
+    const st = getSettings(s, ME);
+    st.status = presence;
+    if (customStatus !== undefined) st.customStatus = customStatus.slice(0, 80);
+  }
+  persist(s);
+  return m;
+}
+
+/* ------------------------------------------------------------------ */
+/* Guilds / channels / categories                                      */
+/* ------------------------------------------------------------------ */
+
+export function listGuildsFor(memberId = ME): Guild[] {
+  const s = getStore();
+  return s.guilds.filter((guild) => isGuildMember(s, guild.id, memberId));
+}
+
+export function createGuild(input: { name: string; ownerId?: string; icon?: string; color?: string }): Guild {
+  const s = getStore();
+  const ownerId = input.ownerId ?? ME;
+  const name = (input.name ?? "").trim().slice(0, 60);
+  if (!name) throw new ApiError(400, "Server name is required");
+  const id = nextId(s, "g");
+  const guild: Guild = {
+    id,
+    name,
+    icon: (input.icon ?? name.slice(0, 1).toUpperCase()).slice(0, 4),
+    color: input.color ?? "#5865f2",
+    ownerId,
+    description: "",
+    createdAt: new Date().toISOString(),
+  };
+  s.guilds.push(guild);
+  s.roles.push({
+    id,
+    guildId: id,
+    name: "@everyone",
+    color: "#99aab5",
+    position: 0,
+    permissions: ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "ADD_REACTIONS", "ATTACH_FILES", "EMBED_LINKS", "CHANGE_NICKNAME", "CREATE_THREADS", "CREATE_INVITES"],
+    memberIds: [ownerId],
+    hoist: false,
+    mentionable: false,
+    managed: true,
+  });
+  s.roles.push({
+    id: nextId(s, "r"),
+    guildId: id,
+    name: "Owner",
+    color: "#f59e0b",
+    position: 1,
+    permissions: ["ADMINISTRATOR"],
+    memberIds: [ownerId],
+    hoist: true,
+    mentionable: true,
+  });
+  const cat: Category = { id: nextId(s, "cat"), guildId: id, name: "Text Channels", position: 0 };
+  s.categories.push(cat);
+  const ch: Channel = {
+    id: nextId(s, "c"),
+    guildId: id,
+    name: "general",
+    topic: "Welcome to the server",
+    type: "text",
+    categoryId: cat.id,
+    position: 0,
+    unread: 0,
+  };
+  s.channels.push(ch);
+  addAudit(s, id, ownerId, "GUILD_CREATE", name);
+  persist(s);
+  return guild;
+}
+
+export function updateGuild(guildId: string, patch: Partial<Pick<Guild, "name" | "icon" | "description" | "color">>, actorId = ME): Guild {
+  const s = getStore();
+  const guild = requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  if (patch.name !== undefined) {
+    const name = patch.name.trim().slice(0, 60);
+    if (!name) throw new ApiError(400, "Server name is required");
+    guild.name = name;
+  }
+  if (patch.icon !== undefined) guild.icon = patch.icon.slice(0, 4) || null;
+  if (patch.description !== undefined) guild.description = patch.description.slice(0, 200);
+  if (patch.color !== undefined) guild.color = patch.color.slice(0, 20);
+  addAudit(s, guildId, actorId, "GUILD_UPDATE", guild.name);
+  persist(s);
+  return guild;
+}
+
+export function deleteGuild(guildId: string, actorId = ME): void {
+  const s = getStore();
+  const guild = requireGuild(s, guildId);
+  if (guild.ownerId !== actorId) throw new ApiError(403, "Only the server owner can delete this server");
+  s.guilds = s.guilds.filter((x) => x.id !== guildId);
+  const channelIds = new Set(s.channels.filter((c) => c.guildId === guildId).map((c) => c.id));
+  s.channels = s.channels.filter((c) => c.guildId !== guildId);
+  s.categories = s.categories.filter((c) => c.guildId !== guildId);
+  s.roles = s.roles.filter((r) => r.guildId !== guildId);
+  s.overwrites = s.overwrites.filter((o) => o.guildId !== guildId);
+  s.messages = s.messages.filter((m) => !channelIds.has(m.channelId));
+  s.invites = s.invites.filter((i) => i.guildId !== guildId);
+  s.bans = s.bans.filter((b) => b.guildId !== guildId);
+  s.webhooks = s.webhooks.filter((w) => w.guildId !== guildId);
+  s.emojis = s.emojis.filter((e) => e.guildId !== guildId);
+  s.stickers = s.stickers.filter((e) => e.guildId !== guildId);
+  s.auditLog = s.auditLog.filter((a) => a.guildId !== guildId);
+  for (const bot of s.bots) bot.guildIds = bot.guildIds.filter((id) => id !== guildId);
+  persist(s);
+}
+
+export function leaveGuild(guildId: string, memberId = ME): void {
+  const s = getStore();
+  const guild = requireGuild(s, guildId);
+  if (guild.ownerId === memberId) throw new ApiError(400, "The owner cannot leave the server");
+  for (const r of s.roles) if (r.guildId === guildId) r.memberIds = r.memberIds.filter((id) => id !== memberId);
+  persist(s);
+}
+
+export function createChannel(
+  guildId: string,
+  input: { name: string; type?: ChannelType; categoryId?: string | null; topic?: string; slowmodeSec?: number; actorId?: string },
+): Channel {
+  const s = getStore();
+  const actorId = input.actorId ?? ME;
+  const guild = requireGuildPerm(s, guildId, actorId, "MANAGE_CHANNELS");
+  const name = (input.name ?? "").trim().toLowerCase().replace(/[^a-z0-9-_ ]/g, "").replace(/\s+/g, "-").slice(0, 40);
+  if (!name) throw new ApiError(400, "Channel name is required");
+  const type: ChannelType = input.type === "voice" || input.type === "announcement" ? input.type : "text";
+  if (input.categoryId) {
+    const cat = s.categories.find((c) => c.id === input.categoryId && c.guildId === guildId);
+    if (!cat) throw new ApiError(404, "Category not found");
+  }
+  const position = s.channels.filter((c) => c.guildId === guildId && c.categoryId === (input.categoryId ?? null)).length;
+  const ch: Channel = {
+    id: nextId(s, type === "voice" ? "vc" : "c"),
+    guildId,
+    name,
+    topic: (input.topic ?? "").slice(0, 200),
+    type,
+    categoryId: input.categoryId ?? null,
+    position,
+    slowmodeSec: Math.max(0, Math.min(21600, input.slowmodeSec ?? 0)),
+    unread: 0,
+  };
+  s.channels.push(ch);
+  addAudit(s, guildId, actorId, "CHANNEL_CREATE", `${type === "voice" ? "🔊" : "#"}${name}`);
+  persist(s);
+  return ch;
+}
+
+export function createCategory(guildId: string, name: string, actorId = ME): Category {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_CHANNELS");
+  const clean = name.trim().slice(0, 60);
+  if (!clean) throw new ApiError(400, "Category name is required");
+  const cat: Category = { id: nextId(s, "cat"), guildId, name: clean, position: s.categories.filter((c) => c.guildId === guildId).length };
+  s.categories.push(cat);
+  addAudit(s, guildId, actorId, "CATEGORY_CREATE", clean);
+  persist(s);
+  return cat;
+}
+
+export function updateChannel(
+  channelId: string,
+  patch: { name?: string; topic?: string; slowmodeSec?: number; categoryId?: string | null; nsfw?: boolean },
+  actorId = ME,
+): Channel {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  if (!ch.guildId) throw new ApiError(400, "DM channels cannot be edited");
+  if (ch.type === "thread") {
+    requireChannelPerm(s, channelId, actorId, "MANAGE_THREADS");
+  } else {
+    requireGuildPerm(s, ch.guildId, actorId, "MANAGE_CHANNELS");
+  }
+  if (patch.name !== undefined) {
+    const name = patch.name.trim().toLowerCase().replace(/\s+/g, "-").slice(0, 40);
+    if (!name) throw new ApiError(400, "Channel name is required");
+    addAudit(s, ch.guildId, actorId, "CHANNEL_UPDATE", `#${ch.name} → #${name}`);
+    ch.name = name;
+  }
+  if (patch.topic !== undefined) ch.topic = patch.topic.slice(0, 200);
+  if (patch.slowmodeSec !== undefined) ch.slowmodeSec = Math.max(0, Math.min(21600, Number(patch.slowmodeSec) || 0));
+  if (patch.nsfw !== undefined) ch.nsfw = !!patch.nsfw;
+  if (patch.categoryId !== undefined) {
+    if (patch.categoryId && !s.categories.some((c) => c.id === patch.categoryId && c.guildId === ch.guildId)) {
+      throw new ApiError(404, "Category not found");
+    }
+    ch.categoryId = patch.categoryId;
+  }
+  persist(s);
+  return ch;
+}
+
+export function updateCategory(categoryId: string, patch: { name?: string }, actorId = ME): Category {
+  const s = getStore();
+  const cat = s.categories.find((c) => c.id === categoryId);
+  if (!cat) throw new ApiError(404, "Category not found");
+  requireGuildPerm(s, cat.guildId, actorId, "MANAGE_CHANNELS");
+  if (patch.name !== undefined) {
+    const name = patch.name.trim().slice(0, 60);
+    if (!name) throw new ApiError(400, "Category name is required");
+    cat.name = name;
+  }
+  addAudit(s, cat.guildId, actorId, "CATEGORY_UPDATE", cat.name);
+  persist(s);
+  return cat;
+}
+
+export function deleteChannel(channelId: string, actorId = ME): void {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  if (!ch.guildId) throw new ApiError(400, "DM channels cannot be deleted here");
+  if (ch.type === "thread") {
+    requireChannelPerm(s, channelId, actorId, "MANAGE_THREADS");
+  } else {
+    requireGuildPerm(s, ch.guildId, actorId, "MANAGE_CHANNELS");
+  }
+  s.channels = s.channels.filter((c) => c.id !== channelId && c.parentId !== channelId);
+  s.overwrites = s.overwrites.filter((o) => o.channelId !== channelId);
+  s.messages = s.messages.filter((m) => m.channelId !== channelId);
+  s.webhooks = s.webhooks.filter((w) => w.channelId !== channelId);
+  s.invites = s.invites.filter((i) => i.channelId !== channelId);
+  addAudit(s, ch.guildId, actorId, "CHANNEL_DELETE", `#${ch.name}`);
+  persist(s);
+}
+
+export function deleteCategory(categoryId: string, actorId = ME): void {
+  const s = getStore();
+  const cat = s.categories.find((c) => c.id === categoryId);
+  if (!cat) throw new ApiError(404, "Category not found");
+  requireGuildPerm(s, cat.guildId, actorId, "MANAGE_CHANNELS");
+  s.categories = s.categories.filter((c) => c.id !== categoryId);
+  for (const ch of s.channels) if (ch.categoryId === categoryId) ch.categoryId = null;
+  s.overwrites = s.overwrites.filter((o) => o.channelId !== categoryId);
+  addAudit(s, cat.guildId, actorId, "CATEGORY_DELETE", cat.name);
+  persist(s);
+}
+
+/* ------------------------------------------------------------------ */
+/* Threads                                                             */
+/* ------------------------------------------------------------------ */
+
+export function createThread(channelId: string, input: { name: string; messageId?: string; actorId?: string }): Channel {
+  const s = getStore();
+  const actorId = input.actorId ?? ME;
+  const parent = requireChannel(s, channelId);
+  requireChannelPerm(s, channelId, actorId, "CREATE_THREADS");
+  const name = (input.name ?? "").trim().slice(0, 80);
+  if (!name) throw new ApiError(400, "Thread name is required");
+  const thread: Channel = {
+    id: nextId(s, "t"),
+    guildId: parent.guildId,
+    name,
+    topic: "",
+    type: "thread",
+    parentId: parent.id,
+    categoryId: parent.categoryId ?? null,
+    ownerId: actorId,
+    members: [actorId],
+    position: getThreadsForChannel(s, parent.id).length,
+    unread: 0,
+  };
+  s.channels.push(thread);
+  if (input.messageId) {
+    const msg = s.messages.find((m) => m.id === input.messageId && m.channelId === parent.id);
+    if (msg) {
+      s.messages.push({
+        id: `m${s.nextId++}`,
+        channelId: thread.id,
+        authorId: msg.authorId,
+        text: msg.text,
+        ts: msg.ts,
+        kind: msg.kind,
+        reactions: [],
+        attachments: msg.attachments,
+        embeds: msg.embeds,
+        mentions: [],
+        replyToId: undefined,
+      });
+    }
+  }
+  addAudit(s, parent.guildId!, actorId, "THREAD_CREATE", name);
+  persist(s);
+  return thread;
+}
+
+export function joinThread(threadId: string, memberId = ME): Channel {
+  const s = getStore();
+  const thread = requireChannel(s, threadId);
+  if (thread.type !== "thread") throw new ApiError(400, "Not a thread");
+  requireChannelPerm(s, thread.parentId ?? threadId, memberId, "VIEW_CHANNEL");
+  thread.members ??= [];
+  if (!thread.members.includes(memberId)) thread.members.push(memberId);
+  persist(s);
+  return thread;
+}
+
+/* ------------------------------------------------------------------ */
+/* Roles + permissions                                                 */
+/* ------------------------------------------------------------------ */
+
+export function listRoles(guildId: string): Role[] {
+  const s = getStore();
+  requireGuild(s, guildId);
+  return s.roles.filter((r) => r.guildId === guildId).sort((a, b) => b.position - a.position);
+}
+
+export function createRole(guildId: string, input: { name: string; color?: string; permissions?: string[]; actorId?: string }): Role {
+  const s = getStore();
+  const actorId = input.actorId ?? ME;
+  requireGuildPerm(s, guildId, actorId, "MANAGE_ROLES");
+  const name = (input.name ?? "").trim().slice(0, 60);
+  if (!name) throw new ApiError(400, "Role name is required");
+  const role: Role = {
+    id: nextId(s, "r"),
+    guildId,
+    name,
+    color: (input.color ?? "#99aab5").slice(0, 20),
+    position: Math.max(0, ...s.roles.filter((r) => r.guildId === guildId).map((r) => r.position)) + 1,
+    permissions: Array.isArray(input.permissions) ? input.permissions.filter((p) => typeof p === "string") : [],
+    memberIds: [],
+    hoist: false,
+    mentionable: false,
+  };
+  s.roles.push(role);
+  addAudit(s, guildId, actorId, "ROLE_CREATE", role.name);
+  persist(s);
+  return role;
+}
+
+export function updateRole(
+  roleId: string,
+  patch: { name?: string; color?: string; hoist?: boolean; mentionable?: boolean; permissions?: string[] },
+  actorId = ME,
+): Role {
+  const s = getStore();
+  const role = s.roles.find((r) => r.id === roleId);
+  if (!role) throw new ApiError(404, "Role not found");
+  requireGuildPerm(s, role.guildId, actorId, "MANAGE_ROLES");
+  if (role.managed) throw new ApiError(403, "Managed roles cannot be edited");
+  if (patch.name !== undefined) {
+    const name = patch.name.trim().slice(0, 60);
+    if (!name) throw new ApiError(400, "Role name is required");
+    role.name = name;
+  }
+  if (patch.color !== undefined) role.color = patch.color.slice(0, 20);
+  if (patch.hoist !== undefined) role.hoist = !!patch.hoist;
+  if (patch.mentionable !== undefined) role.mentionable = !!patch.mentionable;
+  if (patch.permissions !== undefined) {
+    role.permissions = [...new Set(patch.permissions.filter((p) => typeof p === "string"))];
+    addAudit(s, role.guildId, actorId, "ROLE_UPDATE", role.name, `Permissions: ${role.permissions.length}`);
+  }
+  persist(s);
+  return role;
+}
+
+export function deleteRole(roleId: string, actorId = ME): void {
+  const s = getStore();
+  const role = s.roles.find((r) => r.id === roleId);
+  if (!role) throw new ApiError(404, "Role not found");
+  if (role.id === role.guildId) throw new ApiError(400, "The @everyone role cannot be deleted");
+  requireGuildPerm(s, role.guildId, actorId, "MANAGE_ROLES");
+  // Members on this role are moved to @everyone so they stay in the guild.
+  const everyone = s.roles.find((r) => r.id === role.guildId);
+  if (everyone) everyone.memberIds = [...new Set([...everyone.memberIds, ...role.memberIds])];
+  s.roles = s.roles.filter((r) => r.id !== roleId);
+  s.overwrites = s.overwrites.filter((o) => !(o.targetType === "role" && o.targetId === roleId));
+  addAudit(s, role.guildId, actorId, "ROLE_DELETE", role.name);
+  persist(s);
+}
+
+export function setRoleMember(roleId: string, memberId: string, add: boolean, actorId = ME): Role {
+  const s = getStore();
+  const role = s.roles.find((r) => r.id === roleId);
+  if (!role) throw new ApiError(404, "Role not found");
+  requireGuildPerm(s, role.guildId, actorId, "MANAGE_ROLES");
+  if (!getMember(s, memberId)) throw new ApiError(404, "Member not found");
+  const everyone = s.roles.find((r) => r.id === role.guildId);
+  if (role.id !== role.guildId) {
+    role.memberIds = add ? [...new Set([...role.memberIds, memberId])] : role.memberIds.filter((id) => id !== memberId);
+  }
+  if (everyone && memberId !== ME) {
+    if (!everyone.memberIds.includes(memberId)) everyone.memberIds.push(memberId);
+  }
+  addAudit(s, role.guildId, actorId, add ? "ROLE_MEMBER_ADD" : "ROLE_MEMBER_REMOVE", `${role.name} · ${getMember(s, memberId)!.name}`);
+  persist(s);
+  return role;
+}
+
+export type TriState = "allow" | "deny" | "inherit";
+
+export function getPermissionTrace(channelId: string, memberId = ME): PermissionTrace[] {
+  const s = getStore();
+  requireChannel(s, channelId);
+  return PERMISSION_KEYS.map((k) => tracePermission(s, memberId, channelId, k));
+}
+
+export function getOverwrites(targetId: string): PermissionOverwrite[] {
+  const s = getStore();
+  return s.overwrites.filter((o) => o.channelId === targetId);
+}
+
+export function setOverwrite(
+  targetId: string,
+  input: { targetType: "role" | "member"; targetId: string; perm: string; state: TriState },
+  actorId = ME,
+): PermissionOverwrite | null {
+  const s = getStore();
+  const ch = s.channels.find((c) => c.id === targetId);
+  const cat = s.categories.find((c) => c.id === targetId);
+  const guildId = ch?.guildId ?? cat?.guildId;
+  if (!guildId) throw new ApiError(404, "Channel or category not found");
+  requireGuildPerm(s, guildId, actorId, "MANAGE_ROLES");
+  if (!["allow", "deny", "inherit"].includes(input.state)) throw new ApiError(400, "Invalid state");
+  if (!PERMISSION_KEYS.includes(input.perm)) throw new ApiError(400, "Unknown permission");
+  if (input.targetType === "member" && !getMember(s, input.targetId)) throw new ApiError(404, "Member not found");
+  if (input.targetType === "role" && !s.roles.some((r) => r.id === input.targetId && r.guildId === guildId)) {
+    throw new ApiError(404, "Role not found");
+  }
+  let ow = s.overwrites.find(
+    (o) => o.channelId === targetId && o.targetType === input.targetType && o.targetId === input.targetId,
+  );
+  if (!ow) {
+    ow = { id: nextId(s, "ow"), guildId, channelId: targetId, targetType: input.targetType, targetId: input.targetId, allow: [], deny: [] };
+    s.overwrites.push(ow);
+  }
+  ow.allow = ow.allow.filter((p) => p !== input.perm);
+  ow.deny = ow.deny.filter((p) => p !== input.perm);
+  if (input.state === "allow") ow.allow.push(input.perm);
+  if (input.state === "deny") ow.deny.push(input.perm);
+  if (ow.allow.length === 0 && ow.deny.length === 0) {
+    s.overwrites = s.overwrites.filter((o) => o !== ow);
+    ow = null;
+  }
+  const targetName =
+    input.targetType === "role"
+      ? s.roles.find((r) => r.id === input.targetId)?.name ?? input.targetId
+      : getMember(s, input.targetId)?.name ?? input.targetId;
+  addAudit(s, guildId, actorId, "PERMISSION_UPDATE", `${ch ? "#" + ch.name : cat ? cat.name : targetId} · ${targetName}`, `${input.perm} = ${input.state}`);
+  persist(s);
+  return ow;
+}
+
+/** Compute a member's effective permission in a channel (used by the settings UI and tests). */
+export function can(memberId: string, channelId: string, perm: string): boolean {
+  const s = getStore();
+  return hasPermission(s, memberId, channelId, perm);
+}
+
+export function channelOverwriteState(targetId: string, targetType: "role" | "member", target: string, perm: string): TriState {
+  const s = getStore();
+  const o = s.overwrites.find((x) => x.channelId === targetId && x.targetType === targetType && x.targetId === target);
+  if (!o) return "inherit";
+  if (o.allow.includes(perm)) return "allow";
+  if (o.deny.includes(perm)) return "deny";
+  return "inherit";
+}
+
+export function getAncestors(channelId: string) {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  const anc = getChannelAncestors(s, channelId);
+  return {
+    server: ch.guildId,
+    categoryId: anc.categoryId,
+    parentChannelId: anc.channelId && anc.channelId !== channelId ? anc.channelId : null,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Members, kicks, bans, audit                                         */
+/* ------------------------------------------------------------------ */
+
+export function guildMembers(guildId: string): Member[] {
+  const s = getStore();
+  return guildMemberIds(s, guildId)
+    .map((id) => getMember(s, id))
+    .filter((m): m is Member => !!m);
+}
+
+export function kickMember(guildId: string, memberId: string, reason = "", actorId = ME): void {
+  const s = getStore();
+  const guild = requireGuildPerm(s, guildId, actorId, "KICK_MEMBERS");
+  const target = getMember(s, memberId);
+  if (!target) throw new ApiError(404, "Member not found");
+  if (memberId === guild.ownerId) throw new ApiError(403, "You cannot kick the server owner");
+  if (memberId === actorId) throw new ApiError(400, "You cannot kick yourself");
+  const actorIsAdmin = guildPermission(s, guildId, actorId, "ADMINISTRATOR");
+  if (guildPermission(s, guildId, memberId, "ADMINISTRATOR") && !actorIsAdmin) throw new ApiError(403, "You cannot kick an administrator");
+  for (const r of s.roles) if (r.guildId === guildId) r.memberIds = r.memberIds.filter((id) => id !== memberId);
+  for (const ch of s.channels) if (ch.guildId === guildId && ch.members) ch.members = ch.members.filter((id) => id !== memberId);
+  addAudit(s, guildId, actorId, "KICK_MEMBER", target.name, reason);
+  persist(s);
+}
+
+export function banMember(guildId: string, memberId: string, reason = "", actorId = ME): Ban {
+  const s = getStore();
+  const guild = requireGuildPerm(s, guildId, actorId, "BAN_MEMBERS");
+  const target = getMember(s, memberId);
+  const name = target?.name ?? memberId;
+  if (target && memberId === guild.ownerId) throw new ApiError(403, "You cannot ban the server owner");
+  if (target) {
+    for (const r of s.roles) if (r.guildId === guildId) r.memberIds = r.memberIds.filter((id) => id !== memberId);
+  }
+  const ban: Ban = { guildId, memberId, memberName: name, reason: reason.slice(0, 300), by: actorId, ts: new Date().toISOString() };
+  s.bans = s.bans.filter((b) => !(b.guildId === guildId && b.memberId === memberId));
+  s.bans.push(ban);
+  addAudit(s, guildId, actorId, "BAN_MEMBER", name, reason);
+  persist(s);
+  return ban;
+}
+
+export function unbanMember(guildId: string, memberId: string, actorId = ME): void {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "BAN_MEMBERS");
+  const ban = s.bans.find((b) => b.guildId === guildId && b.memberId === memberId);
+  if (!ban) throw new ApiError(404, "Ban not found");
+  s.bans = s.bans.filter((b) => b !== ban);
+  addAudit(s, guildId, actorId, "UNBAN_MEMBER", ban.memberName);
+  persist(s);
+}
+
+export function addAudit(s: Store, guildId: string, actorId: string, action: string, target: string, detail?: string): AuditEntry {
+  const entry: AuditEntry = {
+    id: nextId(s, "a"),
+    guildId,
+    actorId,
+    action,
+    target,
+    detail,
+    ts: new Date().toISOString(),
+  };
+  s.auditLog.push(entry);
+  if (s.auditLog.length > 500) s.auditLog = s.auditLog.slice(-500);
+  return entry;
+}
+
+export function getAuditLog(guildId: string, actorId = ME, limit = 50): AuditEntry[] {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "VIEW_AUDIT_LOG");
+  return s.auditLog
+    .filter((a) => a.guildId === guildId)
+    .sort((a, b) => b.ts.localeCompare(a.ts))
+    .slice(0, limit);
+}
+
+/* ------------------------------------------------------------------ */
+/* Invites                                                             */
+/* ------------------------------------------------------------------ */
+
+export function listInvites(guildId: string, actorId = ME): Invite[] {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  return s.invites.filter((i) => i.guildId === guildId);
+}
+
+export function createInvite(guildId: string, channelId: string, input: { maxUses?: number; expiresInHours?: number; actorId?: string } = {}): Invite {
+  const s = getStore();
+  const actorId = input.actorId ?? ME;
+  const ch = requireChannel(s, channelId);
+  if (ch.guildId !== guildId) throw new ApiError(400, "Channel does not belong to this server");
+  requireGuildMember(s, guildId, actorId);
+  if (!guildPermission(s, guildId, actorId, "CREATE_INVITES") || !hasPermission(s, actorId, channelId, "CREATE_INVITES")) {
+    throw new ApiError(403, "Missing permission: CREATE_INVITES");
+  }
+  const code = Math.random().toString(36).slice(2, 8);
+  const expiresInHours = input.expiresInHours && input.expiresInHours > 0 ? input.expiresInHours : 0;
+  const invite: Invite = {
+    code,
+    guildId,
+    channelId,
+    inviterId: actorId,
+    uses: 0,
+    maxUses: Math.max(0, Math.floor(input.maxUses ?? 0)),
+    expiresAt: expiresInHours ? new Date(Date.now() + expiresInHours * 3600_000).toISOString() : undefined,
+    createdAt: new Date().toISOString(),
+  };
+  s.invites.push(invite);
+  addAudit(s, guildId, actorId, "INVITE_CREATE", `/${code}`, `#${ch.name}`);
+  persist(s);
+  return invite;
+}
+
+export function deleteInvite(code: string, guildId: string, actorId = ME): void {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  const inv = s.invites.find((i) => i.code === code && i.guildId === guildId);
+  if (!inv) throw new ApiError(404, "Invite not found");
+  s.invites = s.invites.filter((i) => i !== inv);
+  addAudit(s, guildId, actorId, "INVITE_DELETE", `/${code}`);
+  persist(s);
+}
+
+export function resolveInvite(code: string): { invite: Invite; guild: Guild; channel: Channel } {
+  const s = getStore();
+  const invite = s.invites.find((i) => i.code === code);
+  if (!invite) throw new ApiError(404, "Invite not found or expired");
+  if (invite.expiresAt && invite.expiresAt < new Date().toISOString()) throw new ApiError(410, "Invite expired");
+  if (invite.maxUses > 0 && invite.uses >= invite.maxUses) throw new ApiError(410, "Invite has reached its use limit");
+  return { invite, guild: requireGuild(s, invite.guildId), channel: requireChannel(s, invite.channelId) };
+}
+
+export function acceptInvite(code: string, memberId = ME): { guild: Guild; channel: Channel } {
+  const s = getStore();
+  const invite = s.invites.find((i) => i.code === code);
+  if (!invite) throw new ApiError(404, "Invite not found or expired");
+  const guild = requireGuild(s, invite.guildId);
+  const channel = requireChannel(s, invite.channelId);
+  const banned = s.bans.find((b) => b.guildId === guild.id && b.memberId === memberId);
+  if (banned) throw new ApiError(403, "You are banned from this server");
+  const already = isGuildMember(s, guild.id, memberId);
+  if (!already) {
+    if (invite.expiresAt && invite.expiresAt < new Date().toISOString()) throw new ApiError(410, "Invite expired");
+    if (invite.maxUses > 0 && invite.uses >= invite.maxUses) throw new ApiError(410, "Invite has reached its use limit");
+    const everyone = s.roles.find((r) => r.id === guild.id);
+    if (everyone) everyone.memberIds = [...new Set([...everyone.memberIds, memberId])];
+    invite.uses += 1;
+    addAudit(s, guild.id, memberId, "MEMBER_JOIN", getMember(s, memberId)?.name ?? memberId, `via /${code}`);
+  }
+  persist(s);
+  return { guild, channel };
+}
+
+/* ------------------------------------------------------------------ */
+/* Friends + DMs                                                       */
+/* ------------------------------------------------------------------ */
+
+export function listFriends(userId = ME): FriendRequest[] {
+  const s = getStore();
+  return s.friends.filter((f) => f.fromId === userId || f.toId === userId);
+}
+
+export function sendFriendRequest(input: { toId?: string; name?: string; fromId?: string }): FriendRequest {
+  const s = getStore();
+  const fromId = input.fromId ?? ME;
+  let target: Member | undefined;
+  if (input.toId) target = getMember(s, input.toId);
+  else if (input.name) {
+    const q = input.name.trim().replace(/^@/, "").toLowerCase();
+    target = s.members.find((m) => m.name.toLowerCase() === q) ?? s.members.find((m) => m.id.toLowerCase() === q);
+  }
+  if (!target) throw new ApiError(404, "No member with that name");
+  if (target.id === fromId) throw new ApiError(400, "You cannot add yourself");
+  const existing = s.friends.find(
+    (f) => (f.fromId === fromId && f.toId === target!.id) || (f.fromId === target!.id && f.toId === fromId),
+  );
+  if (existing && existing.status !== "declined") return existing;
+  const req: FriendRequest = { id: nextId(s, "f"), fromId, toId: target.id, status: "pending", ts: new Date().toISOString() };
+  s.friends.push(req);
+  s.notifications.push({
+    id: nextId(s, "n"),
+    userId: target.id,
+    channelId: "",
+    messageId: "",
+    kind: "dm",
+    text: `${getMember(s, fromId)?.name ?? "Someone"} sent you a friend request`,
+    ts: req.ts,
+    read: false,
+  });
+  persist(s);
+  return req;
+}
+
+export function respondFriendRequest(id: string, accept: boolean, userId = ME): FriendRequest {
+  const s = getStore();
+  const req = s.friends.find((f) => f.id === id);
+  if (!req) throw new ApiError(404, "Friend request not found");
+  if (req.toId !== userId) throw new ApiError(403, "Only the receiver can answer this request");
+  if (req.status !== "pending") throw new ApiError(400, "Request already answered");
+  req.status = accept ? "accepted" : "declined";
+  persist(s);
+  return req;
+}
+
+export function removeFriend(userId: string, otherId: string, actorId = ME): void {
+  const s = getStore();
+  if (![userId, otherId].includes(actorId)) throw new ApiError(403, "Not your friend list");
+  s.friends = s.friends.filter(
+    (f) => !((f.fromId === userId && f.toId === otherId) || (f.fromId === otherId && f.toId === userId)),
+  );
+  persist(s);
+}
+
+export function createDm(memberId: string, userId = ME): Channel {
+  const s = getStore();
+  const member = getMember(s, memberId);
+  if (!member || memberId === userId) throw new ApiError(404, "Member not found");
   const id = `dm-${member.id}`;
   const existing = s.channels.find((c) => c.id === id);
   if (existing) return existing;
   const channel: Channel = {
     id,
+    guildId: null,
     name: member.name,
     topic: "",
-    unread: 0,
+    type: "dm",
     dm: true,
+    recipientIds: [userId, member.id],
+    unread: 0,
   };
   s.channels.push(channel);
   persist(s);
   return channel;
 }
 
-export function searchMessages(q: string): Array<
-  Message & {
-    channelName: string;
-    authorName: string;
-    authorColor: string;
-    dm: boolean;
-  }
-> {
+export function createGroupDm(input: { recipientIds: string[]; name?: string; ownerId?: string }): Channel {
   const s = getStore();
-  const needle = q.trim().toLowerCase();
-  if (!needle) return [];
-  const chans = new Map(s.channels.map((c) => [c.id, c]));
-  const author = new Map(s.members.map((m) => [m.id, m]));
+  const ownerId = input.ownerId ?? ME;
+  const ids = [...new Set([ownerId, ...input.recipientIds.filter((id) => id !== ownerId)])];
+  if (ids.length < 3) throw new ApiError(400, "A group DM needs at least 3 people");
+  for (const id of ids) if (!getMember(s, id)) throw new ApiError(404, `Unknown member: ${id}`);
+  const channel: Channel = {
+    id: nextId(s, "gdm"),
+    guildId: null,
+    name: (input.name ?? "").trim().slice(0, 60) || ids.filter((i) => i !== ownerId).map((i) => getMember(s, i)!.name).slice(0, 3).join(", "),
+    topic: "",
+    type: "group-dm",
+    dm: true,
+    recipientIds: ids,
+    ownerId,
+    unread: 0,
+  };
+  s.channels.push(channel);
+  persist(s);
+  return channel;
+}
+
+export function updateGroupDm(channelId: string, patch: { name?: string; add?: string; remove?: string }, actorId = ME): Channel {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  if (ch.type !== "group-dm") throw new ApiError(400, "Not a group DM");
+  if (!(ch.recipientIds ?? []).includes(actorId)) throw new ApiError(403, "Not in this group");
+  if (patch.name !== undefined && patch.name.trim()) ch.name = patch.name.trim().slice(0, 60);
+  if (patch.add && getMember(s, patch.add) && !ch.recipientIds!.includes(patch.add)) ch.recipientIds!.push(patch.add);
+  if (patch.remove) {
+    ch.recipientIds = (ch.recipientIds ?? []).filter((id) => id !== patch.remove);
+    if (ch.recipientIds.length === 0) s.channels = s.channels.filter((c) => c.id !== channelId);
+  }
+  persist(s);
+  return ch;
+}
+
+/* ------------------------------------------------------------------ */
+/* Search with filters                                                 */
+/* ------------------------------------------------------------------ */
+
+export type SearchFilters = {
+  q?: string;
+  from?: string; // author id or name
+  inChannelId?: string;
+  guildId?: string;
+  has?: "link" | "image" | "file" | "embed" | "reaction";
+  before?: string;
+  after?: string;
+  pinned?: boolean;
+  mentions?: string; // member id
+  limit?: number;
+};
+
+export function searchMessages(filtersOrQuery: string | SearchFilters, viewerId = ME): MessageView[] {
+  const s = getStore();
+  const f: SearchFilters = typeof filtersOrQuery === "string" ? { q: filtersOrQuery } : filtersOrQuery;
+  const needle = (f.q ?? "").trim().toLowerCase();
+  const fromAuthor = f.from ? getMember(s, f.from) ?? s.members.find((m) => m.name.toLowerCase() === f.from!.toLowerCase()) : undefined;
   return s.messages
-    .filter((m) => m.text.toLowerCase().includes(needle))
+    .filter((m) => canAccessChannel(s, viewerId, m.channelId))
+    .filter((m) => (needle ? stripMarkdown(m.text).toLowerCase().includes(needle) || m.text.toLowerCase().includes(needle) : true))
+    .filter((m) => (fromAuthor ? m.authorId === fromAuthor.id : true))
+    .filter((m) => (f.inChannelId ? m.channelId === f.inChannelId : true))
+    .filter((m) => {
+      if (!f.guildId) return true;
+      const ch = s.channels.find((c) => c.id === m.channelId);
+      return ch?.guildId === f.guildId;
+    })
+    .filter((m) => {
+      if (!f.has) return true;
+      if (f.has === "link") return m.embeds.some((e) => e.type === "link") || /https?:\/\//.test(m.text);
+      if (f.has === "image") return m.embeds.some((e) => e.type === "image") || m.attachments.some((a) => a.type.startsWith("image/"));
+      if (f.has === "file") return m.attachments.length > 0;
+      if (f.has === "embed") return m.embeds.length > 0;
+      if (f.has === "reaction") return m.reactions.length > 0;
+      return true;
+    })
+    .filter((m) => (f.before ? m.ts < f.before : true))
+    .filter((m) => (f.after ? m.ts > f.after : true))
+    .filter((m) => (f.pinned !== undefined ? !!m.pinned === f.pinned : true))
+    .filter((m) => (f.mentions ? m.mentions.includes(f.mentions) : true))
     .sort((a, b) => b.ts.localeCompare(a.ts))
-    .slice(0, 20)
+    .slice(0, Math.min(100, f.limit ?? 25))
     .map((m) => {
-      const a = author.get(m.authorId);
-      const c = chans.get(m.channelId);
+      const author = getMember(s, m.authorId);
+      const ch = s.channels.find((c) => c.id === m.channelId);
+      const wh = m.webhookId ? s.webhooks.find((w) => w.id === m.webhookId) : undefined;
       return {
-        ...m,
-        channelName: c?.name ?? m.channelId,
-        authorName: a?.name ?? "Unknown",
-        authorColor: a?.color ?? "#6b8afd",
-        dm: !!c?.dm,
+        ...viewMessage(m, viewerId),
+        authorName: wh ? wh.name : author?.name ?? "Unknown",
+        authorColor: wh ? wh.color : author?.color ?? "#6b8afd",
+        channelName: ch?.name ?? m.channelId,
       };
     });
 }
 
-export function clearUnread(channelId: string): void {
+/* ------------------------------------------------------------------ */
+/* Emoji / stickers                                                    */
+/* ------------------------------------------------------------------ */
+
+export function createEmoji(guildId: string, input: { name: string; emoji: string }, actorId = ME): Emoji {
   const s = getStore();
-  const c = s.channels.find((x) => x.id === channelId);
-  if (c && c.unread !== 0) {
-    c.unread = 0;
-    persist(s);
-  }
+  requireGuildPerm(s, guildId, actorId, "MANAGE_EMOJIS");
+  const name = (input.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32);
+  const emoji = (input.emoji ?? "").trim().slice(0, 16);
+  if (!name || !emoji) throw new ApiError(400, "Emoji name and character are required");
+  const e: Emoji = { id: nextId(s, "e"), guildId, name, emoji };
+  s.emojis.push(e);
+  addAudit(s, guildId, actorId, "EMOJI_CREATE", `:${name}:`);
+  persist(s);
+  return e;
 }
 
-export const DAY_MS = DAY;
+export function deleteEmoji(emojiId: string, guildId: string, actorId = ME): void {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_EMOJIS");
+  s.emojis = s.emojis.filter((e) => !(e.id === emojiId && e.guildId === guildId));
+  persist(s);
+}
+
+export function createSticker(guildId: string, input: { name: string; emoji: string; description?: string }, actorId = ME): Sticker {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_EMOJIS");
+  const name = (input.name ?? "").trim().slice(0, 40);
+  const emoji = (input.emoji ?? "").trim().slice(0, 16);
+  if (!name || !emoji) throw new ApiError(400, "Sticker name and emoji are required");
+  const st: Sticker = { id: nextId(s, "s"), guildId, name, emoji, description: (input.description ?? "").slice(0, 120) };
+  s.stickers.push(st);
+  persist(s);
+  return st;
+}
+
+export function deleteSticker(stickerId: string, guildId: string, actorId = ME): void {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_EMOJIS");
+  s.stickers = s.stickers.filter((e) => !(e.id === stickerId && e.guildId === guildId));
+  persist(s);
+}
+
+/* ------------------------------------------------------------------ */
+/* Webhooks + bots                                                     */
+/* ------------------------------------------------------------------ */
+
+export function createWebhook(guildId: string, channelId: string, name: string, actorId = ME): Webhook {
+  const s = getStore();
+  requireChannelPerm(s, channelId, actorId, "MANAGE_WEBHOOKS");
+  const ch = requireChannel(s, channelId);
+  if (ch.guildId !== guildId) throw new ApiError(400, "Channel does not belong to this server");
+  const clean = (name ?? "").trim().slice(0, 60);
+  if (!clean) throw new ApiError(400, "Webhook name is required");
+  const wh: Webhook = {
+    id: nextId(s, "wh"),
+    guildId,
+    channelId,
+    name: clean,
+    token: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2),
+    color: "#5865f2",
+    createdAt: new Date().toISOString(),
+    createdBy: actorId,
+  };
+  s.webhooks.push(wh);
+  addAudit(s, guildId, actorId, "WEBHOOK_CREATE", clean, `#${ch.name}`);
+  persist(s);
+  return wh;
+}
+
+export function deleteWebhook(webhookId: string, actorId = ME): void {
+  const s = getStore();
+  const wh = s.webhooks.find((w) => w.id === webhookId);
+  if (!wh) throw new ApiError(404, "Webhook not found");
+  requireChannelPerm(s, wh.channelId, actorId, "MANAGE_WEBHOOKS");
+  s.webhooks = s.webhooks.filter((w) => w.id !== webhookId);
+  addAudit(s, wh.guildId, actorId, "WEBHOOK_DELETE", wh.name);
+  persist(s);
+}
+
+export function executeWebhook(webhookId: string, token: string, body: { content?: string; text?: string; username?: string; embeds?: Embed[] }): Message {
+  const s = getStore();
+  const wh = s.webhooks.find((w) => w.id === webhookId && w.token === token);
+  if (!wh) throw new ApiError(401, "Invalid webhook token");
+  const text = (body.content ?? body.text ?? "").trim();
+  const msg = addMessage({
+    channelId: wh.channelId,
+    authorId: wh.createdBy,
+    text,
+    webhookId: wh.id,
+    trusted: true,
+    attachments: [],
+  });
+  if (Array.isArray(body.embeds)) {
+    msg.embeds = body.embeds
+      .filter((e) => e && typeof e === "object")
+      .slice(0, 3)
+      .map((e) => ({
+        type: e.type === "image" ? "image" : "link",
+        url: String(e.url ?? "").slice(0, 500),
+        title: e.title ? String(e.title).slice(0, 200) : undefined,
+        description: e.description ? String(e.description).slice(0, 500) : undefined,
+        site: e.site ? String(e.site).slice(0, 100) : undefined,
+        image: e.image ? String(e.image).slice(0, 500) : undefined,
+      }));
+    persist(s);
+  }
+  return msg;
+}
+
+export function createBot(input: { name: string; ownerId?: string; guildId?: string }): Bot {
+  const s = getStore();
+  const name = (input.name ?? "").trim().slice(0, 40);
+  if (!name) throw new ApiError(400, "Bot name is required");
+  const id = nextId(s, "bot");
+  s.members.push({
+    id,
+    name,
+    color: "#a78bfa",
+    online: true,
+    presence: "online",
+    bot: true,
+    role: "Bot",
+    roleIds: [],
+    createdAt: new Date().toISOString(),
+  });
+  const guildId = input.guildId ?? s.guilds[0]?.id;
+  const bot: Bot = {
+    id,
+    name,
+    token: `nexus-bot-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`,
+    ownerId: input.ownerId ?? ME,
+    guildIds: guildId ? [guildId] : [],
+    createdAt: new Date().toISOString(),
+  };
+  s.bots.push(bot);
+  if (guildId) {
+    const everyone = s.roles.find((r) => r.id === guildId);
+    if (everyone) everyone.memberIds.push(id);
+    const botRole = s.roles.find((r) => r.guildId === guildId && r.name === "Bots");
+    if (botRole) botRole.memberIds.push(id);
+  }
+  persist(s);
+  return bot;
+}
+
+export function deleteBot(botId: string, actorId = ME): void {
+  const s = getStore();
+  const bot = s.bots.find((b) => b.id === botId);
+  if (!bot) throw new ApiError(404, "Bot not found");
+  if (bot.ownerId !== actorId) throw new ApiError(403, "Only the owner can delete this bot");
+  s.bots = s.bots.filter((b) => b.id !== botId);
+  s.members = s.members.filter((m) => m.id !== botId);
+  for (const r of s.roles) r.memberIds = r.memberIds.filter((id) => id !== botId);
+  persist(s);
+}
+
+export function rotateBotToken(botId: string, actorId = ME): Bot {
+  const s = getStore();
+  const bot = s.bots.find((b) => b.id === botId);
+  if (!bot) throw new ApiError(404, "Bot not found");
+  if (bot.ownerId !== actorId) throw new ApiError(403, "Only the owner can rotate this token");
+  bot.token = `nexus-bot-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  persist(s);
+  return bot;
+}
+
+/* ------------------------------------------------------------------ */
+/* Slash commands                                                      */
+/* ------------------------------------------------------------------ */
+
+export function listCommands(guildId?: string | null): SlashCommand[] {
+  const s = getStore();
+  return s.commands.filter((c) => c.guildId === null || c.guildId === guildId);
+}
+
+export function createCommand(guildId: string, input: { name: string; description: string; response: string }, actorId = ME): SlashCommand {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  const name = (input.name ?? "").trim().replace(/^\//, "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
+  const response = (input.response ?? "").trim().slice(0, 500);
+  if (!name || !response) throw new ApiError(400, "Command name and response are required");
+  if (s.commands.some((c) => c.name === name && (c.guildId === guildId || c.guildId === null))) {
+    throw new ApiError(409, "A command with that name already exists");
+  }
+  const cmd: SlashCommand = {
+    id: nextId(s, "cmd"),
+    guildId,
+    name,
+    description: (input.description ?? "").trim().slice(0, 120),
+    response,
+    createdBy: actorId,
+  };
+  s.commands.push(cmd);
+  addAudit(s, guildId, actorId, "COMMAND_CREATE", `/${name}`);
+  persist(s);
+  return cmd;
+}
+
+export function deleteCommand(commandId: string, actorId = ME): void {
+  const s = getStore();
+  const cmd = s.commands.find((c) => c.id === commandId);
+  if (!cmd) throw new ApiError(404, "Command not found");
+  if (cmd.builtin) throw new ApiError(400, "Built-in commands cannot be deleted");
+  if (cmd.guildId) requireGuildPerm(s, cmd.guildId, actorId, "MANAGE_GUILD");
+  s.commands = s.commands.filter((c) => c.id !== commandId);
+  persist(s);
+}
+
+export type CommandResult = { text: string; kind?: "action" | "text"; ephemeral?: boolean; response?: string };
+
+export function runCommand(name: string, args: string, channelId: string, actorId = ME): CommandResult {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  const cmd = s.commands.find((c) => c.name === name && (c.guildId === null || c.guildId === ch.guildId));
+  if (!cmd) throw new ApiError(404, `Unknown command: /${name}`);
+  if (cmd.response === "__coin__") {
+    return { text: Math.random() < 0.5 ? "Heads" : "Tails", response: "flip" };
+  }
+  if (cmd.response.startsWith("__action__")) {
+    return { text: cmd.response.replace("__action__", "").replace(/\{\{args\}\}/g, args.trim()), kind: "action", response: "action" };
+  }
+  const actor = getMember(s, actorId);
+  return {
+    text: cmd.response.replace(/\{\{args\}\}/g, args.trim()).replace(/\{\{user\}\}/g, `<@${actorId}>`).replace(/\{\{name\}\}/g, actor?.name ?? "User"),
+    response: "text",
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Notifications + settings                                            */
+/* ------------------------------------------------------------------ */
+
+export function listNotifications(userId = ME): Notification[] {
+  const s = getStore();
+  return s.notifications.filter((n) => n.userId === userId).sort((a, b) => b.ts.localeCompare(a.ts));
+}
+
+export function markNotificationRead(id: string, userId = ME): Notification {
+  const s = getStore();
+  const n = s.notifications.find((x) => x.id === id && x.userId === userId);
+  if (!n) throw new ApiError(404, "Notification not found");
+  n.read = true;
+  persist(s);
+  return n;
+}
+
+export function markAllNotificationsRead(userId = ME): void {
+  const s = getStore();
+  for (const n of s.notifications) if (n.userId === userId) n.read = true;
+  persist(s);
+}
+
+export function getSettings(s: Store, userId = ME): UserSettings {
+  s.settings[userId] ??= defaultSettings();
+  return s.settings[userId];
+}
+
+export function updateSettings(userId: string, patch: Partial<UserSettings>): UserSettings {
+  const s = getStore();
+  const cur = getSettings(s, userId);
+  const next: UserSettings = {
+    ...cur,
+    ...patch,
+    notifications: { ...cur.notifications, ...(patch.notifications ?? {}) },
+    voice: { ...cur.voice, ...(patch.voice ?? {}) },
+    privacy: { ...cur.privacy, ...(patch.privacy ?? {}) },
+    devices: patch.devices ?? cur.devices,
+    twoFactor: { ...cur.twoFactor, ...(patch.twoFactor ?? {}) },
+  };
+  if (next.fontScale < 70) next.fontScale = 70;
+  if (next.fontScale > 150) next.fontScale = 150;
+  if (!["dark", "midnight", "day", "nebula"].includes(next.theme)) next.theme = "midnight";
+  s.settings[userId] = next;
+  if (patch.status) {
+    const m = getMember(s, userId);
+    if (m) {
+      m.presence = patch.status;
+      m.online = patch.status !== "offline";
+    }
+  }
+  persist(s);
+  return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Misc exports kept from the first version                            */
+/* ------------------------------------------------------------------ */
+
+export { isGuildMember, hoursAgo, guildPermission, hasPermission };
+export function clearUnread(channelId: string): void {
+  markRead(channelId, ME);
+}

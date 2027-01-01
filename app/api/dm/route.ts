@@ -1,17 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
-import { ApiError, createDm } from "@/lib/store";
+import { NextRequest } from "next/server";
+import { actorId, body, errorResponse, json } from "@/lib/http";
+import { createDm } from "@/lib/store";
 
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => null);
-  if (!body || typeof body.memberId !== "string") {
-    return NextResponse.json({ error: "memberId required" }, { status: 400 });
-  }
   try {
-    return NextResponse.json({ channel: createDm(body.memberId) });
+    const data = await body(req);
+    if (typeof data.memberId !== "string") return json({ error: "memberId required" }, 400);
+    return json({ channel: createDm(data.memberId, actorId(req)) });
   } catch (e) {
-    if (e instanceof ApiError) {
-      return NextResponse.json({ error: e.message }, { status: e.status });
-    }
-    throw e;
+    return errorResponse(e);
   }
 }

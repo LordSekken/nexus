@@ -1,35 +1,28 @@
-import { NextRequest, NextResponse } from "next/server";
-import { ApiError, deleteMessage, editMessage } from "@/lib/store";
+import { NextRequest } from "next/server";
+import { actorId, body, errorResponse, json } from "@/lib/http";
+import { deleteMessage, editMessage, viewMessage } from "@/lib/store";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
-  const { id } = await params;
-  const body = await req.json().catch(() => null);
-  const text =
-    typeof body?.text === "string" ? body.text.trim().slice(0, 2000) : "";
-  if (!text) {
-    return NextResponse.json({ error: "text required" }, { status: 400 });
-  }
   try {
-    return NextResponse.json({ message: editMessage(id, text, "me") });
+    const { id } = await params;
+    const data = await body(req);
+    const text = typeof data.text === "string" ? data.text : "";
+    if (!text.trim()) return json({ error: "text required" }, 400);
+    const msg = editMessage(id, text, actorId(req));
+    return json({ message: viewMessage(msg, actorId(req)) });
   } catch (e) {
-    if (e instanceof ApiError) {
-      return NextResponse.json({ error: e.message }, { status: e.status });
-    }
-    throw e;
+    return errorResponse(e);
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: Ctx) {
-  const { id } = await params;
+export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
-    deleteMessage(id, "me");
-    return NextResponse.json({ ok: true });
+    const { id } = await params;
+    deleteMessage(id, actorId(req));
+    return json({ ok: true });
   } catch (e) {
-    if (e instanceof ApiError) {
-      return NextResponse.json({ error: e.message }, { status: e.status });
-    }
-    throw e;
+    return errorResponse(e);
   }
 }

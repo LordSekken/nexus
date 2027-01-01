@@ -1,32 +1,41 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getMessages, addMessage } from "@/lib/store";
+import { NextRequest } from "next/server";
+import { actorId, body, errorResponse, json } from "@/lib/http";
+import { addMessage, getMessages, getStore, getThreadsForChannel, requireChannelAccess, viewMessage } from "@/lib/store";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const channelId = req.nextUrl.searchParams.get("channelId");
-  if (!channelId) {
-    return NextResponse.json({ error: "channelId required" }, { status: 400 });
+  try {
+    const actor = actorId(req);
+    const channelId = req.nextUrl.searchParams.get("channelId");
+    if (!channelId) return json({ error: "channelId required" }, 400);
+    requireChannelAccess(getStore(), channelId, actor);
+    return json({
+      messages: getMessages(channelId, actor),
+      threads: getThreadsForChannel(getStore(), channelId),
+    });
+  } catch (e) {
+    return errorResponse(e);
   }
-  return NextResponse.json({ messages: getMessages(channelId) });
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => null);
-  if (
-    !body ||
-    typeof body.channelId !== "string" ||
-    typeof body.text !== "string" ||
-    !body.text.trim()
-  ) {
-    return NextResponse.json(
-      { error: "channelId and text required" },
-      { status: 400 },
-    );
+  try {
+    const actor = actorId(req);
+    const data = await body(req);
+    if (typeof data.channelId !== "string" || (!data.text && !data.attachments)) {
+      return json({ error: "channelId and text required" }, 400);
+    }
+    const msg = addMessage({
+      channelId: data.channelId,
+      authorId: actor,
+      text: typeof data.text === "string" ? data.text : "",
+      kind: data.kind === "action" ? "action" : undefined,
+      replyToId: typeof data.replyToId === "string" ? data.replyToId : undefined,
+      attachments: data.attachments,
+    });
+    return json({ message: viewMessage(msg, actor) }, 201);
+  } catch (e) {
+    return errorResponse(e);
   }
-  const msg = addMessage({
-    channelId: body.channelId,
-    authorId: "me",
-    text: body.text.trim().slice(0, 2000),
-    kind: body.kind === "action" ? "action" : undefined,
-  });
-  return NextResponse.json({ message: msg }, { status: 201 });
 }

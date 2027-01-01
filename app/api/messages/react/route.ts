@@ -1,22 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
-import { toggleReaction } from "@/lib/store";
+import { NextRequest } from "next/server";
+import { actorId, body, errorResponse, json } from "@/lib/http";
+import { getStore, toggleReaction, viewMessage } from "@/lib/store";
 
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => null);
-  if (
-    !body ||
-    typeof body.id !== "string" ||
-    typeof body.emoji !== "string" ||
-    !body.emoji
-  ) {
-    return NextResponse.json(
-      { error: "id and emoji required" },
-      { status: 400 },
-    );
+  try {
+    const actor = actorId(req);
+    const data = await body(req);
+    const id = typeof data.id === "string" ? data.id : typeof data.messageId === "string" ? data.messageId : "";
+    const emoji = typeof data.emoji === "string" ? data.emoji : "";
+    if (!id || !emoji) return json({ error: "id and emoji required" }, 400);
+    const msg = toggleReaction(id, emoji, actor);
+    return json({ message: viewMessage(msg, actor) });
+  } catch (e) {
+    return errorResponse(e);
   }
-  const msg = toggleReaction(body.id, body.emoji.slice(0, 8));
-  if (!msg) {
-    return NextResponse.json({ error: "message not found" }, { status: 404 });
-  }
-  return NextResponse.json({ message: msg });
+}
+
+export async function GET() {
+  return json({ ok: true, hint: "POST { id, emoji }", count: getStore().messages.length });
 }
