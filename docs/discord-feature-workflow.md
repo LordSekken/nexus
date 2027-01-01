@@ -288,7 +288,7 @@ Went through Discord as a user on desktop and phone and compared it with Nexus. 
 | Vanity invite URLs | **missing** | `/invite/<code>` works with random codes. |
 | Native Android app (and phone screen share) | **missing** | PWA only; mobile Chrome does not allow screen share. |
 | Avatar upload / profile banners | **missing** | Initials avatars. |
-| Sticker picker in the composer | **partial** | Stickers can be managed but not sent as big stickers. |
+| Sticker picker in the composer | **done** (batch 11) | Tag button in the composer opens the server sticker grid; sending creates a sticker message shown as a big card. |
 | Language translations | **partial** | Preference saved; UI stays English. |
 | Device session management (remote sign-out) | **partial** | Device list is shown, sign-out not enforced. |
 | Discovery categories | **partial** | Free-text search + tag filter only. |
@@ -304,8 +304,19 @@ Went through Discord as a user on desktop and phone and compared it with Nexus. 
 
 ---
 
+## Batch 11: reports, screening, bot parts and small gaps
+
+Done in this batch:
+
+- **Reports**: report a message (message menu) or a member (profile button); Server Settings -> Moderation -> Reports queue shows the reporter, target, reason and detail text. Actions: Warn, Timeout 10m, Kick, Ban, Dismiss, with an optional moderator note. Each action writes an audit entry (`REPORT_WARN`, `MEMBER_KICK`, `BAN_MEMBER`, ...) and Warn sends the member a notification.
+- **Member screening**: Server Settings -> Member Screening has the on/off switch and rules box (one rule per line). Turning it on keeps current members accepted. New members get a full-screen rules dialog on load and cannot post until they press Accept (API: `POST/GET/PUT /api/guilds/[id]/screening`).
+- **Bot parts**: bots attach buttons, select menus; the app renders them; clicks go to the bot as `interaction.create` over the gateway; the bot answers with reply, update or modal (`POST /api/interactions`, `POST /api/interactions/[id]/callback`). See `docs/bot-workflow.md` section 5 and `tools/example-bot.mjs`.
+- **Small gaps**: sticker picker in the composer; thread archive (Unarchive in the thread banner and in the Threads popover archived list; archived threads reject posts and reactions); per-channel notification menu (All messages / Only @mentions / Mute channel) on channels and DMs; Close DM in the DM menu (reopens on a new message); Forward Message in the message menu; Block/Unblock in profiles (hides their messages in channels, search and DMs, and blocks new DMs both ways); Move Up/Move Down and long-press menus for channels (touch).
+- **Tests**: `tests/batch11.test.ts` (9 tests) covers reports and all actions, screening gate, bot buttons/selects/modal/callbacks, blocked users, DM close, forwarding, thread archive, channel override, stickers.
+- **Still missing**: camera video in calls; web push while the app is closed; DM close for group DMs; per-server notification overrides; native Android app.
+
 ## Next pass (highest value first)
 
-1. TURN server for internet voice calls; camera video; Nexus Screen APK on the same signalling.
-2. Reports / member screening; per-channel notification overrides; thread archive; sticker picker and send.
-3. Bot interaction responses (buttons/menus) on top of the event stream; web push while the app is closed; mobile long-press channel move UI.
+1. Camera video in voice calls (WebRTC video track per person, tile grid). Same TURN need as screen share.
+2. TURN server for internet voice calls; Nexus Screen APK on the same signalling.
+3. Web push while the app is closed; native Android app.

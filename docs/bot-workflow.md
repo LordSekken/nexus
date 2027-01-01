@@ -233,3 +233,122 @@ The composer autocompletes commands; `POST /api/commands/run` runs one from a bo
 - **Webhook overrides:** `username`/avatar per request is accepted in the body but the
   message always shows the webhook's own name.
 - **Discord API compatibility:** the endpoint names and JSON shapes are Nexus-specific.
+
+
+## 5. Interactive parts: buttons, select menus and modals (batch 11)
+
+Bots can add interactive parts to a message. The app draws them under the message.
+When a user clicks a button or picks an option, the server sends an **interaction** to the
+bot over the same event stream. The bot answers with a reply, an update to its message,
+or a modal dialog.
+
+### 5.1 Send a message with parts
+
+`POST /api/messages` with the bot token:
+
+```json
+{
+  "channelId": "general",
+  "text": "Try the controls below.",
+  "components": [
+    { "type": "button", "custom_id": "ping", "label": "Ping", "style": "primary" },
+    {
+      "type": "select",
+      "custom_id": "pick",
+      "placeholder": "Pick a color",
+      "options": [
+        { "label": "Red", "value": "red" },
+        { "label": "Blue", "value": "blue" }
+      ]
+    },
+    { "type": "button", "custom_id": "feedback", "label": "Give feedback", "style": "success" }
+  ]
+}
+```
+
+Rules: at most 5 parts per message; each `custom_id` is required (max 100 chars).
+Buttons need `label` (max 80) and an optional `style`: `primary`, `secondary` (default),
+`success`, `danger`; `disabled: true` is allowed. A select needs 1 to 25 options with
+`label` and `value`; `description` is optional. Only bots can send `components`; people get
+`403`. A message can be only parts (empty text). Edit them later with
+`PATCH /api/messages/<id>` body `{ "components": [...] }` (bot author only).
+
+### 5.2 Click -> interaction event
+
+The bot gets this on `GET /api/events`:
+
+```
+event: nexus
+data: {"type":"interaction.create","ts":"...","guildId":"g-nexus","channelId":"general",
+       "data":{"id":"int-7","type":"component","custom_id":"pick","message_id":"m-9",
+               "channel_id":"general","guild_id":"g-nexus","user_id":"juno",
+               "values":{"value":"blue"},"created_at":"..."}}
+```
+
+- `type` is `component` for a button or select, and `modal_submit` for a filled-in modal.
+- `values` for a select is `{ "value": "<chosen value>" }`.
+- For `modal_submit`, `custom_id` is the modal's `custom_id` and `values` is an object of
+  input `custom_id` -> text.
+- The event is sent only to the bot that owns the message (`to: [botId]`).
+
+The app creates an interaction with `POST /api/interactions { "messageId, "customId",
+"values?" }` (from a person's session). The server checks that the part exists on the
+message, stores the interaction and pushes `interaction.create` to the bot.
+
+### 5.3 Answer an interaction
+
+`POST /api/interactions/<interactionId>/callback` with the bot's bearer token. Only the bot
+that owns the message can answer (`401` without a bot token, `403` for another bot).
+
+**Reply** - a normal message from the bot in the same channel:
+
+```json
+{ "type": "reply", "text": "You picked blue." }
+```
+
+**Update** - change the bot's message text and/or parts:
+
+```json
+{ "type": "update", "text": "Pong!", "components": [ ...new parts... ] }
+```
+
+(Omit `text` to keep the old text, omit `components` to keep the old parts.)
+
+**Modal** - open a dialog for the user who clicked:
+
+```json
+{
+  "type": "modal",
+  "title": "Send feedback",
+  "custom_id": "feedback_submit",
+  "inputs": [
+    { "custom_id": "answer", "label": "What do you think?", "placeholder": "Type here", "required": true }
+  ]
+}
+```
+
+1 to 5 inputs. The server sends the modal to that user only as an `interaction.response`
+event (`data: { interactionId, messageId, modal }`). The app opens the dialog. On Submit it
+calls `POST /api/interactions { "type": "modal_submit", "messageId", "customId": "<modal
+custom_id>", "values": { "<input custom_id>": "text" } }`, which becomes a new
+`interaction.create` event with `type: "modal_submit"` for the bot. Answer that with
+`reply` or `update` like any other interaction.
+
+### 5.4 Working example bot
+
+`tools/example-bot.mjs` uses all three answers (update on `ping`, reply on `pick`, modal on
+`feedback`). Copy it as a start for your own bot. No packages needed (Node 18+).
+
+```bash
+# 1. Server is running on http://127.0.0.1:3002
+# 2. Start the bot and post a demo message in #general so you can click it
+NEXUS_BOT_TOKEN=nexus-bot-aria-token-1 node tools/example-bot.mjs --demo general
+```
+
+Then in the app open `#general`, click **Ping** (message text changes), pick a color in the
+select menu (the bot replies), or click **Give feedback** (a dialog opens; Submit sends your
+text back and the bot replies).
+
+The same flow is covered by `tests/batch11.test.ts` (buttons, select values, modal push,
+modal submit, reply and update callbacks, and the 401/403/404 cases).
+
