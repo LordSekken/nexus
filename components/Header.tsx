@@ -226,7 +226,7 @@ export default function Header({
             <p className="border-b border-[var(--c-divider)] px-3 py-2 text-sm font-semibold text-header">Threads</p>
             <div className="max-h-72 overflow-y-auto p-1 scroll-thin">
               {threads.filter((t) => !t.archived).length === 0 && (
-                <p className="px-3 py-5 text-center text-sm text-muted">No threads yet. Right-click a message to start one.</p>
+                <p className="px-3 py-5 text-center text-sm text-muted">No threads yet. Right-click a message to start one (on a phone, press and hold a message).</p>
               )}
               {threads.filter((t) => !t.archived).map((t) => (
                 <button

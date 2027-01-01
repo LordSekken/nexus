@@ -588,7 +588,7 @@ export default function MessageItem({
       </div>
 
       {/* Hover actions */}
-      <div className="msg-actions absolute -top-3 right-4 flex items-center gap-0.5 rounded-lg border border-[var(--c-divider)] surface-float p-0.5 shadow">
+      <div className="msg-actions absolute -top-3 right-4 hidden items-center gap-0.5 rounded-lg border border-[var(--c-divider)] surface-float p-0.5 shadow md:flex">
         <div className="relative">
           <button
             type="button"

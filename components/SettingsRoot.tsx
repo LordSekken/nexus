@@ -228,9 +228,9 @@ export default function SettingsRoot({ stack, setStack, onClose }: Props) {
             <button type="button" onClick={back} aria-label="Back" className="rounded p-1.5 text-muted hover:text-primary hover:bg-hover ring-accent">
               <ChevronLeft size={20} />
             </button>
-            <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm" aria-label="Breadcrumb" data-testid="settings-breadcrumbs">
+            <nav className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap text-sm scroll-thin" aria-label="Breadcrumb" data-testid="settings-breadcrumbs">
               {crumbs.map((c, i) => (
-                <span key={`${c.label}-${i}`} className="flex items-center gap-1">
+                <span key={`${c.label}-${i}`} className="flex shrink-0 items-center gap-1">
                   {i > 0 && <ChevronRight size={12} className="text-muted" />}
                   <button
                     type="button"
@@ -2434,7 +2434,7 @@ function TimeoutsCard({ guildId }: { guildId: string }) {
   return (
     <Card title="Timeouts">
       <p className="mb-2 text-xs text-muted">
-        Timeout a member from the member list (right-click → Timeout…). Timed-out members cannot send messages or react.
+        Timeout a member from the member list (right-click → Timeout…; on a phone, press and hold). Timed-out members cannot send messages or react.
       </p>
       <div data-testid="timeouts-list">
         {timeouts.length === 0 && <p className="text-sm text-muted">No active timeouts.</p>}

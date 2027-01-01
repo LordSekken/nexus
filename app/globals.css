@@ -175,8 +175,9 @@ body {
 .msg-row .msg-actions { opacity: 0; transition: opacity 0.08s; }
 .msg-row:hover .msg-actions,
 .msg-row:focus-within .msg-actions { opacity: 1; }
+/* Touch screens have no hover: the hover bar is hidden there; long-press opens the message menu instead. */
 @media (hover: none) {
-  .msg-row .msg-actions { opacity: 0.9; }
+  .msg-row .msg-actions { display: none !important; }
 }
 
 /* Context menu: desktop floating, phone bottom sheet */

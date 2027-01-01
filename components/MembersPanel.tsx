@@ -108,7 +108,7 @@ export default function MembersPanel({ guildId, channelId }: Props) {
         });
       }
     }
-    if (isGuild && m.id !== boot.me) {
+    if (isGuild && m.id !== boot.me && !m.bot) {
       items.push({
         label: "Report Member",
         danger: true,
@@ -188,7 +188,7 @@ export default function MembersPanel({ guildId, channelId }: Props) {
                   )}
                 </span>
               </button>
-              {isGuild && m.id !== boot.me && (
+              {isGuild && m.id !== boot.me && !m.bot && (
                 <button
                   type="button"
                   data-testid={`member-report-${m.id}`}
