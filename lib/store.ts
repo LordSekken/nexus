@@ -35,6 +35,7 @@ import type {
   UserSettings,
   Webhook,
   RaidSettings,
+  AnnouncementFollow,
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
 import { demoPasswordHash } from "./crypto";
@@ -111,6 +112,7 @@ export function getStore(): Store {
 
 /** Older store files have no accounts/sessions: add demo accounts for human members. */
 function migrateAuth(s: Store): void {
+  if (!Array.isArray(s.announcementFollows)) s.announcementFollows = [];
   if (!Array.isArray(s.accounts)) {
     s.accounts = [];
     for (const m of s.members) {
@@ -803,7 +805,7 @@ export function editMessage(messageId: string, text: string, editorId: string, c
   }
   msg.editedAt = new Date().toISOString();
   persist(s);
-  publish({ type: "message.update", guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
+  publish({ type: "message.update", guildId: ch.guildId, channelId: ch.id, data: { message: viewMessage(msg, editorId) } });
   return msg;
 }
 
@@ -2918,4 +2920,148 @@ export function createForumPost(channelId: string, input: { title: string; conte
   addMessage({ channelId: thread.id, authorId: actorId, text: content });
   const post = getForumPosts(channelId, {}, actorId).find((p) => p.id === thread.id)!;
   return { thread, post };
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Announcement channels: follow + crosspost                           */
+/* ------------------------------------------------------------------ */
+
+export type FollowView = {
+  id: string;
+  sourceChannelId: string;
+  sourceChannelName: string;
+  sourceGuildId: string;
+  sourceGuildName: string;
+  targetChannelId: string;
+  targetChannelName: string;
+  targetGuildId: string;
+  targetGuildName: string;
+  addedBy: string;
+  createdAt: string;
+};
+
+function followView(s: Store, f: AnnouncementFollow): FollowView {
+  const src = s.channels.find((c) => c.id === f.sourceChannelId);
+  const tgt = s.channels.find((c) => c.id === f.targetChannelId);
+  return {
+    id: f.id,
+    sourceChannelId: f.sourceChannelId,
+    sourceChannelName: src?.name ?? "deleted",
+    sourceGuildId: src?.guildId ?? "",
+    sourceGuildName: s.guilds.find((g) => g.id === src?.guildId)?.name ?? "Unknown server",
+    targetChannelId: f.targetChannelId,
+    targetChannelName: tgt?.name ?? "deleted",
+    targetGuildId: tgt?.guildId ?? "",
+    targetGuildName: s.guilds.find((g) => g.id === tgt?.guildId)?.name ?? "Unknown server",
+    addedBy: f.addedBy,
+    createdAt: f.createdAt,
+  };
+}
+
+/** Follow an announcement channel from another server into a channel of my server. */
+export function followAnnouncement(sourceChannelId: string, targetChannelId: string, actorId = ME): AnnouncementFollow {
+  const s = getStore();
+  const source = requireChannel(s, sourceChannelId);
+  const target = requireChannel(s, targetChannelId);
+  if (source.type !== "announcement") throw new ApiError(400, "Only announcement channels can be followed");
+  if (!source.guildId || !target.guildId) throw new ApiError(400, "Follow only works between servers");
+  if (source.guildId === target.guildId) throw new ApiError(400, "Pick an announcement channel from another server");
+  if (target.type !== "text" && target.type !== "announcement") throw new ApiError(400, "Follow into a text or announcement channel");
+  requireChannelAccess(s, sourceChannelId, actorId);
+  requireGuildPerm(s, target.guildId, actorId, "MANAGE_WEBHOOKS");
+  if (s.announcementFollows.some((f) => f.sourceChannelId === sourceChannelId && f.targetChannelId === targetChannelId)) {
+    throw new ApiError(409, "This channel already follows that announcement channel");
+  }
+  const follow: AnnouncementFollow = {
+    id: nextId(s, "af"),
+    sourceChannelId,
+    targetChannelId,
+    addedBy: actorId,
+    createdAt: new Date().toISOString(),
+  };
+  s.announcementFollows.push(follow);
+  addAudit(s, target.guildId, actorId, "ANNOUNCEMENT_FOLLOW", `#${target.name} follows #${source.name}`, `${s.guilds.find((g) => g.id === source.guildId)?.name ?? "server"}/#${source.name}`);
+  persist(s);
+  publish({ type: "channel.update", guildId: target.guildId });
+  publish({ type: "channel.update", guildId: source.guildId });
+  return follow;
+}
+
+export function unfollowAnnouncement(targetChannelId: string, sourceChannelId: string, actorId = ME): void {
+  const s = getStore();
+  const target = requireChannel(s, targetChannelId);
+  if (!target.guildId) throw new ApiError(400, "Not a server channel");
+  requireGuildPerm(s, target.guildId, actorId, "MANAGE_WEBHOOKS");
+  const f = s.announcementFollows.find((x) => x.sourceChannelId === sourceChannelId && x.targetChannelId === targetChannelId);
+  if (!f) throw new ApiError(404, "This channel does not follow that announcement channel");
+  s.announcementFollows = s.announcementFollows.filter((x) => x !== f);
+  const src = s.channels.find((c) => c.id === sourceChannelId);
+  addAudit(s, target.guildId, actorId, "ANNOUNCEMENT_UNFOLLOW", `#${target.name} ← #${src?.name ?? "deleted"}`);
+  persist(s);
+  publish({ type: "channel.update", guildId: target.guildId });
+  if (src?.guildId) publish({ type: "channel.update", guildId: src.guildId });
+}
+
+/** What one channel follows (incoming follows) and announcement channels from other servers it can follow. */
+export function getChannelFollows(targetChannelId: string, actorId = ME): { followers: FollowView[]; available: Array<{ id: string; name: string; guildId: string; guildName: string }> } {
+  const s = getStore();
+  const target = requireChannel(s, targetChannelId);
+  if (!target.guildId) return { followers: [], available: [] };
+  requireChannelAccess(s, targetChannelId, actorId);
+  const followers = s.announcementFollows.filter((f) => f.targetChannelId === targetChannelId).map((f) => followView(s, f));
+  const canManage = guildPermission(s, target.guildId, actorId, "MANAGE_WEBHOOKS");
+  const available: Array<{ id: string; name: string; guildId: string; guildName: string }> = [];
+  if (canManage) {
+    for (const ch of s.channels) {
+      if (ch.type !== "announcement" || !ch.guildId || ch.guildId === target.guildId) continue;
+      if (!canAccessChannel(s, actorId, ch.id)) continue;
+      if (s.announcementFollows.some((f) => f.sourceChannelId === ch.id && f.targetChannelId === targetChannelId)) continue;
+      available.push({ id: ch.id, name: ch.name, guildId: ch.guildId, guildName: s.guilds.find((g) => g.id === ch.guildId)?.name ?? "Server" });
+    }
+  }
+  return { followers, available };
+}
+
+/** All follows that start from this announcement channel (shown on the announcement channel). */
+export function getAnnouncementFollowers(sourceChannelId: string, actorId = ME): FollowView[] {
+  const s = getStore();
+  const source = requireChannel(s, sourceChannelId);
+  if (source.type !== "announcement") return [];
+  requireChannelAccess(s, sourceChannelId, actorId);
+  return s.announcementFollows.filter((f) => f.sourceChannelId === sourceChannelId).map((f) => followView(s, f));
+}
+
+/** Publish (crosspost) an announcement message to every channel that follows it. */
+export function crosspostMessage(messageId: string, actorId = ME): { message: Message; delivered: number } {
+  const s = getStore();
+  const msg = s.messages.find((m) => m.id === messageId);
+  if (!msg) throw new ApiError(404, "Message not found");
+  const ch = requireChannel(s, msg.channelId);
+  if (ch.type !== "announcement") throw new ApiError(400, "Only messages in an announcement channel can be published to followers");
+  if (msg.crosspostedAt) throw new ApiError(409, "This message is already published to followers");
+  if (actorId !== msg.authorId) requireChannelPerm(s, ch.id, actorId, "MANAGE_MESSAGES");
+  msg.crosspostedAt = new Date().toISOString();
+  const follows = s.announcementFollows.filter((f) => f.sourceChannelId === ch.id);
+  const sentTo: string[] = [];
+  for (const f of follows) {
+    const target = s.channels.find((c) => c.id === f.targetChannelId);
+    if (!target || !target.guildId) continue;
+    const copy = addMessage({
+      channelId: target.id,
+      authorId: msg.authorId,
+      text: msg.text,
+      kind: msg.kind === "action" ? "action" : "text",
+      attachments: msg.attachments,
+      trusted: true,
+    });
+    copy.crosspostedFrom = { guildId: ch.guildId!, channelId: ch.id, channelName: ch.name, messageId: msg.id };
+    sentTo.push(`#${target.name}`);
+  }
+  if (ch.guildId) {
+    addAudit(s, ch.guildId, actorId, "MESSAGE_CROSSPOST", `${getMember(s, msg.authorId)?.name ?? msg.authorId}: ${msg.text.slice(0, 40) || "(attachment)"}`, sentTo.length ? `to ${sentTo.join(", ")}` : "no followers yet");
+    persist(s);
+    publish({ type: "message.update", guildId: ch.guildId, channelId: ch.id, data: { message: viewMessage(msg, actorId) } });
+  }
+  return { message: msg, delivered: sentTo.length };
 }

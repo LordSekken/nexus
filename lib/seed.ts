@@ -401,6 +401,7 @@ export function seed(): Store {
     messages,
     invites,
     bans,
+    announcementFollows: [],
     auditLog,
     webhooks,
     bots,

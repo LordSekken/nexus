@@ -527,7 +527,7 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
             </button>
           )}
         </div>
-      ) : channel.type === "announcement" ? null : (
+      ) : (
         <MessageInput
           key={channel.id}
           channelId={channel.id}

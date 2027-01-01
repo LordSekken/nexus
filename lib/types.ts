@@ -105,6 +105,10 @@ export type Message = {
   stickerId?: string;
   /** Set when this message was forwarded from another channel. */
   forwardedFrom?: { channelId: string; channelName: string; authorName: string; ts: string };
+  /** Announcement channel message that was published to followers. */
+  crosspostedAt?: string;
+  /** Copy of an announcement posted here by a follow. */
+  crosspostedFrom?: { guildId: string; channelId: string; channelName: string; messageId: string };
 };
 
 export type ChannelType = "text" | "voice" | "announcement" | "stage" | "forum" | "thread" | "dm" | "group-dm";
@@ -238,6 +242,15 @@ export type Invite = {
   createdAt: string;
   /** Recent join times (ISO) used by the per-invite raid rate limit. */
   joinTimes?: string[];
+};
+
+/** Another server's channel that follows an announcement channel (crossposted messages arrive there). */
+export type AnnouncementFollow = {
+  id: string;
+  sourceChannelId: string;
+  targetChannelId: string;
+  addedBy: string;
+  createdAt: string;
 };
 
 export type Ban = {
@@ -430,6 +443,7 @@ export type Store = {
   messages: Message[];
   invites: Invite[];
   bans: Ban[];
+  announcementFollows: AnnouncementFollow[];
   auditLog: AuditEntry[];
   webhooks: Webhook[];
   bots: Bot[];

@@ -1923,6 +1923,8 @@ function ChannelScreen({
               )}
             </>
           )}
+          {!isThread && channel.type === "announcement" && <AnnouncementFollowersCard channelId={channelId} />}
+          {!isThread && channel.type !== "thread" && <AnnouncementFollowCard channelId={channelId} />}
           {isThread && <p className="text-sm text-muted">This is a thread in #{boot.channels.find((c) => c.id === channel.parentId)?.name}. Permissions come from the parent channel.</p>}
         </Card>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -3094,5 +3096,151 @@ function RaidCard({ guildId }: { guildId: string }) {
         <p className="mt-2 text-xs text-muted">Every change, and every blocked join, goes to the Audit Log.</p>
       </Card>
     </div>
+  );
+}
+
+
+function AnnouncementFollowersCard({ channelId }: { channelId: string }) {
+  const { toast, refresh } = useApp();
+  const [followers, setFollowers] = useState<Array<{ id: string; targetChannelId: string; targetChannelName: string; targetGuildName: string }>>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = async () => {
+    const res = await fetch(`/api/channels/${channelId}/follow`);
+    const data = (await res.json().catch(() => ({}))) as { following?: Array<{ id: string; targetChannelId: string; targetChannelName: string; targetGuildName: string }> };
+    if (res.ok) setFollowers(data.following ?? []);
+    setLoaded(true);
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId]);
+
+  return (
+    <Card title="Who follows this announcement channel">
+      <div data-testid="announcement-followers-card">
+        <p className="mb-2 text-sm text-muted">
+          Other servers can follow this channel. Messages you publish reach the channels listed here.
+        </p>
+        {loaded && followers.length === 0 && <p className="text-sm text-muted">No server follows this channel yet.</p>}
+        {followers.map((f) => (
+          <div key={f.id} className="flex items-center gap-2 border-b border-[var(--c-divider)] py-1.5 text-sm last:border-b-0">
+            <span className="min-w-0 flex-1 truncate text-primary">
+              {f.targetGuildName} → #{f.targetChannelName}
+            </span>
+            <button
+              type="button"
+              className="text-xs text-danger"
+              onClick={async () => {
+                const res = await fetch(`/api/channels/${f.targetChannelId}/follow?sourceChannelId=${encodeURIComponent(channelId)}`, { method: "DELETE" });
+                const data = (await res.json().catch(() => ({}))) as { error?: string };
+                if (res.ok) {
+                  toast("Stopped following");
+                  await load();
+                  await refresh();
+                } else toast(data.error ?? "Could not stop following");
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function AnnouncementFollowCard({ channelId }: { channelId: string }) {
+  const { toast, refresh } = useApp();
+  const [available, setAvailable] = useState<Array<{ id: string; name: string; guildName: string; guildId: string }>>([]);
+  const [followers, setFollowers] = useState<Array<{ id: string; sourceChannelId: string; sourceChannelName: string; sourceGuildName: string }>>([]);
+  const [pick, setPick] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  const load = async () => {
+    const res = await fetch(`/api/channels/${channelId}/follow`);
+    const data = (await res.json().catch(() => ({}))) as {
+      available?: Array<{ id: string; name: string; guildName: string; guildId: string }>;
+      followers?: Array<{ id: string; sourceChannelId: string; sourceChannelName: string; sourceGuildName: string }>;
+    };
+    if (res.ok) {
+      setAvailable(data.available ?? []);
+      setFollowers(data.followers ?? []);
+    }
+    setLoaded(true);
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId]);
+
+  return (
+    <Card title="Following announcement channels">
+      <div data-testid="announcement-follow-card">
+        <p className="mb-2 text-sm text-muted">
+          Follow an announcement channel from another server. Its published messages show up here, marked "Announcement from".
+        </p>
+        {loaded && followers.length === 0 && <p className="mb-2 text-sm text-muted">This channel does not follow anything yet.</p>}
+        {followers.map((f) => (
+          <div key={f.id} className="flex items-center gap-2 border-b border-[var(--c-divider)] py-1.5 text-sm">
+            <span className="min-w-0 flex-1 truncate text-primary">
+              {f.sourceGuildName} / #{f.sourceChannelName}
+            </span>
+            <button
+              type="button"
+              className="text-xs text-danger"
+              onClick={async () => {
+                const res = await fetch(`/api/channels/${channelId}/follow?sourceChannelId=${encodeURIComponent(f.sourceChannelId)}`, { method: "DELETE" });
+                const data = (await res.json().catch(() => ({}))) as { error?: string };
+                if (res.ok) {
+                  toast("Unfollowed");
+                  await load();
+                  await refresh();
+                } else toast(data.error ?? "Could not unfollow");
+              }}
+            >
+              Unfollow
+            </button>
+          </div>
+        ))}
+        {available.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Announcement channel to follow" className={`${inputCls} min-w-0 flex-1`} data-testid="announcement-follow-pick">
+              <option value="">Pick a channel from another server…</option>
+              {available.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.guildName} / #{a.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!pick}
+              data-testid="announcement-follow-button"
+              className={`${btnCls} disabled:opacity-40`}
+              onClick={async () => {
+                const res = await fetch(`/api/channels/${channelId}/follow`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ sourceChannelId: pick }),
+                });
+                const data = (await res.json().catch(() => ({}))) as { error?: string };
+                if (res.ok) {
+                  toast("Following");
+                  setPick("");
+                  await load();
+                  await refresh();
+                } else toast(data.error ?? "Could not follow");
+              }}
+            >
+              Follow
+            </button>
+          </div>
+        )}
+        {loaded && available.length === 0 && followers.length === 0 && (
+          <p className="text-xs text-muted">No announcement channels from other servers are available yet.</p>
+        )}
+      </div>
+    </Card>
   );
 }

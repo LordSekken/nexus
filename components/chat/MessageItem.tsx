@@ -52,6 +52,8 @@ export default function MessageItem({
   const isAction = message.kind === "action";
   const canManage = canChannel(message.channelId, "MANAGE_MESSAGES");
   const canPin = canChannel(message.channelId, "PIN_MESSAGES");
+  const msgChannel = boot.channels.find((c) => c.id === message.channelId);
+  const canCrosspost = !!msgChannel && msgChannel.type === "announcement" && !message.crosspostedAt && !!msgChannel.guildId && (message.authorId === boot.me || canChannel(message.channelId, "MANAGE_MESSAGES"));
   const canThread = canChannel(message.channelId, "CREATE_THREADS");
   const canEdit = mine || canManage;
   const role = boot.roles
@@ -171,6 +173,19 @@ export default function MessageItem({
         ? [
             { label: "Edit Message", icon: <Pencil size={15} />, onClick: startEdit, dividerBefore: true },
             { label: "Delete Message", icon: <Trash size={15} />, danger: true, onClick: () => setConfirmDelete(true) },
+          ]
+        : []),
+      ...(canCrosspost
+        ? [
+            {
+              label: "Publish to Followers",
+              onClick: async () => {
+                const res = await fetch(`/api/messages/${message.id}/crosspost`, { method: "POST" });
+                const data = (await res.json().catch(() => ({}))) as { delivered?: number; error?: string };
+                if (res.ok) toast(data.delivered ? `Published to ${data.delivered} channel${data.delivered === 1 ? "" : "s"}` : "Published. No channels follow this announcement channel yet.");
+                else toast(data.error ?? "Could not publish the message");
+              },
+            },
           ]
         : []),
       {
@@ -414,6 +429,16 @@ export default function MessageItem({
         {message.forwardedFrom && (
           <p className="mb-0.5 text-[11px] text-muted">
             Forwarded from #{message.forwardedFrom.channelName} · {message.forwardedFrom.authorName}
+          </p>
+        )}
+        {message.crosspostedFrom && (
+          <p className="mb-0.5 text-[11px] text-muted" data-testid="crossposted-from">
+            Announcement from #{message.crosspostedFrom.channelName}
+          </p>
+        )}
+        {message.crosspostedAt && (
+          <p className="mb-0.5 text-[11px] font-medium text-accent" data-testid="crossposted-tag">
+            Published to followers
           </p>
         )}
         {message.stickerId && (() => {
