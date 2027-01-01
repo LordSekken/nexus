@@ -1,4 +1,4 @@
-// Nexus example bot: buttons, select menu and modal.
+// Nexus example bot: buttons, select menu, modal and slash commands (subcommands, autocomplete, ephemeral reply).
 // Run: NEXUS_BOT_TOKEN=<token> node tools/example-bot.mjs [--demo general]
 // --demo <channelId> makes the bot post a message with a button, a select menu and a
 // modal button, so you can click them in the app.
@@ -51,6 +51,45 @@ const roll = await api("POST", "/api/app-commands", {
 });
 if (echo.ok && roll.ok) console.log(`Slash commands ready in ${GUILD}: /echo <text>, /roll [sides] (type / in the composer)`);
 
+// /tag manage show <name>  -> autocomplete from this map, answered in private (ephemeral)
+// /tag manage add <name> <text> -> save a tag; /tag list -> list tags
+const TAGS = new Map([
+  ["alpha", "The first tag"],
+  ["beta", "The second tag"],
+  ["rules", "Be kind and have fun"],
+]);
+const tag = await api("POST", "/api/app-commands", {
+  name: "tag",
+  description: "Tags for the server",
+  guildId: GUILD,
+  options: [
+    {
+      type: "subcommand_group",
+      name: "manage",
+      description: "Show or add a tag",
+      options: [
+        {
+          type: "subcommand",
+          name: "show",
+          description: "Show one tag (private reply)",
+          options: [{ name: "name", description: "Tag name", type: "string", required: true, autocomplete: true }],
+        },
+        {
+          type: "subcommand",
+          name: "add",
+          description: "Add a tag",
+          options: [
+            { name: "name", description: "Tag name", type: "string", required: true },
+            { name: "text", description: "Tag text", type: "string", required: true },
+          ],
+        },
+      ],
+    },
+    { type: "subcommand", name: "list", description: "List all tag names", options: [] },
+  ],
+});
+if (tag.ok) console.log(`Slash commands ready in ${GUILD}: /tag manage show|add <name> [text], /tag list`);
+
 const demoIdx = process.argv.indexOf("--demo");
 if (demoIdx > 0) {
   const channelId = process.argv[demoIdx + 1] ?? "general";
@@ -67,14 +106,34 @@ async function answer(interaction, body) {
   if (res.ok) console.log(`answered ${interaction.custom_id} with ${body.type}`);
 }
 
+// Autocomplete: the app asks for choices for one argument; answer with POST /api/autocomplete/<id>/callback.
+async function onAutocomplete(req) {
+  const q = String(req.query ?? "").toLowerCase();
+  const choices = [...TAGS.keys()].filter((k) => k.includes(q)).map((k) => ({ name: k, value: k }));
+  await api("POST", `/api/autocomplete/${req.id}/callback`, { choices });
+}
+
 async function onInteraction(it) {
   if (it.type === "command") {
-    // A member ran one of the slash commands above. it.options holds the parsed arguments.
+    // A member ran one of the slash commands above. it.subcommand holds the subcommand path, it.options the arguments.
     if (it.command_name === "echo") {
       await answer(it, { type: "reply", text: `Echo: ${it.options?.text ?? ""}` });
     } else if (it.command_name === "roll") {
       const sides = Number(it.options?.sides ?? 6);
       await answer(it, { type: "reply", text: `Rolled a d${sides}: ${1 + Math.floor(Math.random() * sides)}` });
+    } else if (it.command_name === "tag") {
+      if (it.subcommand === "manage show") {
+        const name = String(it.options?.name ?? "").toLowerCase();
+        const text = TAGS.get(name);
+        // ephemeral: true -> only the member who ran the command sees this reply
+        await answer(it, { type: "reply", ephemeral: true, text: text ? `#${name}: ${text}` : `No tag named "${name}".` });
+      } else if (it.subcommand === "manage add") {
+        const name = String(it.options?.name ?? "").toLowerCase();
+        TAGS.set(name, String(it.options?.text ?? ""));
+        await answer(it, { type: "reply", text: `Tag saved: #${name}` });
+      } else if (it.subcommand === "list") {
+        await answer(it, { type: "reply", text: `Tags: ${[...TAGS.keys()].map((k) => `#${k}`).join(", ") || "(none)"}` });
+      }
     }
     return;
   }
@@ -124,6 +183,8 @@ for (;;) {
     const ev = JSON.parse(dataLine);
     if (ev.type === "interaction.create") {
       onInteraction(ev.data).catch((e) => console.error("interaction failed", e));
+    } else if (ev.type === "autocomplete.create") {
+      onAutocomplete(ev.data).catch((e) => console.error("autocomplete failed", e));
     }
   }
 }

@@ -27,6 +27,8 @@ export type Interaction = {
   messageId: string;
   /** Bot that owns a slash-command interaction. */
   botId?: string;
+  /** Space-separated subcommand path for command interactions ("tag manage show"). */
+  subcommand?: string;
   channelId: string;
   guildId: string | null;
   userId: string;
@@ -107,6 +109,8 @@ export type Message = {
   stickerId?: string;
   /** Set when this message was forwarded from another channel. */
   forwardedFrom?: { channelId: string; channelName: string; authorName: string; ts: string };
+  /** Ephemeral message: only this user sees it (e.g. a private bot reply). */
+  ephemeralTo?: string;
   /** Announcement channel message that was published to followers. */
   crosspostedAt?: string;
   /** Copy of an announcement posted here by a follow. */
@@ -420,11 +424,14 @@ export type SlashCommand = {
 export type AppCommandOption = {
   name: string;
   description?: string;
-  type: "string" | "integer" | "number" | "boolean";
+  type: "string" | "integer" | "number" | "boolean" | "user" | "role" | "channel" | "subcommand" | "subcommand_group";
   required?: boolean;
-  /** Fixed choices (autocomplete list). Values are strings; integer/number parse them. */
+  /** Fixed choices. Values are strings; integer/number parse them. Not allowed with autocomplete. */
   choices?: string[];
+  /** The bot answers autocomplete requests (POST /api/autocomplete/<id>/callback with choices). */
   autocomplete?: boolean;
+  /** For subcommand and subcommand_group: the subcommands (group) or arguments (subcommand). */
+  options?: AppCommandOption[];
 };
 
 /** Slash command registered by a bot. guildId null = global (all servers). */

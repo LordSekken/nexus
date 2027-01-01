@@ -422,3 +422,87 @@ Enter fills it in.
 
 The example bot registers `/echo <text>` and `/roll [sides]` when it starts; see
 `tools/example-bot.mjs`. Tests: `tests/app-commands.test.ts`.
+
+### 8.5 Subcommands and subcommand groups
+
+A command can have subcommands instead of plain arguments (never both at the top level):
+
+```json
+{
+  "name": "tag", "description": "Tags for the server", "guildId": "g-nexus",
+  "options": [
+    { "type": "subcommand_group", "name": "manage", "description": "Show or add a tag",
+      "options": [
+        { "type": "subcommand", "name": "show", "description": "Show one tag",
+          "options": [{ "name": "name", "type": "string", "required": true, "autocomplete": true }] },
+        { "type": "subcommand", "name": "add", "description": "Add a tag",
+          "options": [{ "name": "name", "type": "string", "required": true },
+                      { "name": "text", "type": "string", "required": true }] }
+      ] },
+    { "type": "subcommand", "name": "list", "description": "List all tags", "options": [] }
+  ]
+}
+```
+
+- Rules: top level is either 0-10 arguments or 1-25 subcommands/subcommand groups. A group holds
+  1-25 subcommands. A subcommand holds 0-10 arguments. Subcommands cannot be nested further.
+- Run it: `/tag manage show alpha`. The interaction event carries `"subcommand": "manage show"` and
+  `"options": { "name": "alpha" }`; `custom_id` is `command:tag:manage:show`. Top-level subcommand:
+  `/tag list` gives `"subcommand": "list"` and `custom_id: "command:tag:list"`.
+- `POST /api/app-commands/run` also accepts `"subcommand": "manage show"` plus `"args": "alpha"`.
+- Errors are Discord-style and list the usage: `Missing subcommand. Use: /tag manage show <name> | ...`,
+  `Unknown subcommand: manage nope. Use: ...`, `Missing argument: name. Use: /tag manage show <name>`.
+- The composer picker shows `<subcommand>` after the command name; after you type `/tag ` it lists the
+  subcommands, and after `/tag manage ` the nested ones.
+
+### 8.6 Argument types
+
+`string`, `integer`, `number`, `boolean`, `user`, `role`, `channel`.
+
+- `user`: a member of the server. Accepts an id, a name (`kai`) or a mention (`<@kai>`). The bot gets the
+  member id. Error: `Argument member: user "nobody" was not found in this server`.
+- `role`: a role of the server by name (`Mod`) or id. The bot gets the role id. Error: `Argument role: role
+  "NoSuchRole" was not found in this server`.
+- `channel`: a server channel by name (`general`, `#general`) or id. The bot gets the channel id. Error:
+  `Argument where: channel "#nowhere" was not found in this server`.
+- `number`: any finite number (error: `Argument amount must be a number`); `integer`: whole numbers;
+  `boolean`: `true/false`, `yes/no`, `on/off`, `1/0` (error: `Argument loud must be true or false`).
+- Arguments can be positional (`/tools kai Mod general 2.5 yes`) or named (`/tools member:kai where:#general
+  loud:false`). Use quotes for spaces: `text:"hello world"` or `"hello world"`.
+- `choices` are only allowed on `string`, `integer` and `number`.
+
+### 8.7 Ephemeral (private) replies
+
+Answer a command interaction with:
+
+```json
+{ "type": "reply", "ephemeral": true, "text": "alpha: The first tag" }
+```
+
+Only the member who ran the command sees this message. It is not sent to other members over the event
+stream, does not notify anyone, and `GET /api/messages?channelId=...` returns it only for that member.
+The app marks it "Only you can see this". Normal replies (`ephemeral` not set or `false`) are public.
+
+### 8.8 Autocomplete callback (bot-supplied choices)
+
+An argument with `"autocomplete": true` (only `string`, `integer`, `number`; not together with `choices`)
+makes the app ask the bot for suggestions while the member types:
+
+1. The app calls `GET /api/app-commands/autocomplete?name=tag&option=name&query=al&subcommand=manage%20show&guildId=g-nexus`.
+2. The server sends the bot an `autocomplete.create` event on the event stream:
+
+```
+data: {"type":"autocomplete.create","channelId":"general","guildId":"g-nexus","data":{
+  "id":"auto-abc123","type":"autocomplete","command_name":"tag","subcommand":"manage show",
+  "option":"name","query":"al","guild_id":"g-nexus","channel_id":"general","user_id":"me"}}
+```
+
+3. The bot answers within about 0.9 s: `POST /api/autocomplete/<id>/callback` with its bearer token and
+   `{ "choices": ["alpha", "alpine"] }` or `{ "choices": [{ "name": "alpha (first tag)", "value": "alpha" }] }`
+   (up to 25; empty values are dropped). Only the bot that owns the command can answer (`403` otherwise).
+4. The app shows the values in the suggestion list; Tab or Enter fills the chosen value in.
+   No answer in time returns `{ "choices": [] }`.
+
+The example bot (`tools/example-bot.mjs`) registers `/tag` with `manage show` (autocomplete + ephemeral
+reply), `manage add` and `list`, and answers `autocomplete.create` from its tag map. Tests for all of this:
+`tests/app-commands-ext.test.ts`.

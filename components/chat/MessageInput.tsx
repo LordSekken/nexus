@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Paperclip, Plus, Send, Smile, X } from "@/components/icons";
 import { useApp } from "@/components/AppContext";
 import { EMOJIS, formatSize } from "@/lib/client";
-import type { MessageView } from "@/lib/types";
+import type { MessageView, AppCommandView } from "@/lib/types";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_ATTACHMENTS = 6;
@@ -150,32 +150,145 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
             name: c.name,
             description: c.description || "Bot command",
             badge: c.botName,
-            hint: c.options.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" "),
+            hint:
+              c.options.length > 0 && c.options.every((o) => o.type === "subcommand" || o.type === "subcommand_group")
+                ? "<subcommand>"
+                : c.options.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" "),
           })),
       ].slice(0, 8)
     : [];
 
-  // Argument autocomplete for bot commands with a choice list: "/pick theme sp" -> "sports".
-  const argMatch = /^\/([a-zA-Z0-9_-]+)\s+(.*)$/.exec(trimmed);
-  let argCommandName = "";
-  let argChoiceFor = "";
-  let argSuggestions: string[] = [];
-  let argDone = "";
-  if (argMatch && !trimmed.endsWith(" ")) {
-    const app = appCommands.find((c) => c.name === argMatch[1].toLowerCase());
-    if (app) {
-      const parts = argMatch[2].split(" ").filter((p, i, all) => !(p === "" && i < all.length - 1));
-      const idx = parts.length - 1;
-      const partial = (parts[idx] ?? "").replace(/^["']/, "").toLowerCase();
-      const opt = app.options[idx];
-      if (opt?.choices?.length) {
-        argCommandName = app.name;
-        argChoiceFor = opt.name;
-        argDone = `/${app.name} ${parts.slice(0, idx).join(" ")}`.trimEnd() + " ";
-        argSuggestions = opt.choices.filter((v) => v.toLowerCase().includes(partial)).slice(0, 6);
+  // Argument suggestions for bot commands: subcommand names, fixed choices, or the bot's own autocomplete.
+  type ArgCtx = {
+    key: string;
+    command: string;
+    subPath: string[];
+    partial: string;
+    done: string;
+    subChoices?: string[];
+    option?: AppCommandView["options"][number];
+  };
+  const argCtx = useMemo<ArgCtx | null>(() => {
+    const m = /^\/([a-zA-Z0-9_-]+)\s+(.*)$/s.exec(trimmed);
+    if (!m) return null;
+    const app = appCommands.find((c) => c.name === m[1].toLowerCase());
+    if (!app) return null;
+    const parts = m[2].split(" ");
+    const partialRaw = parts[parts.length - 1] ?? "";
+    const partial = partialRaw.replace(/^["']/, "").toLowerCase();
+    const doneBase = (n: number) => `/${app.name} ${parts.slice(0, n).join(" ")}`.trimEnd() + " ";
+    const isSub = (o: AppCommandView["options"][number]) => o.type === "subcommand" || o.type === "subcommand_group";
+    if (app.options.length > 0 && app.options.every(isSub)) {
+      const first = (parts[0] ?? "").toLowerCase();
+      const top = app.options.find((o) => o.name === first);
+      if (!top) {
+        return {
+          key: `sub:${app.name}:${parts.length}:${partial}`,
+          command: app.name,
+          subPath: [],
+          partial,
+          done: doneBase(0),
+          subChoices: app.options.map((o) => o.name).filter((n) => n.includes(partial)),
+        };
       }
+      if (top.type === "subcommand_group") {
+        const subs = top.options ?? [];
+        const second = (parts[1] ?? "").toLowerCase();
+        const sub = parts.length >= 2 ? subs.find((o) => o.name === second) : undefined;
+        if (!sub) {
+          return {
+            key: `sub:${app.name}:${top.name}:${parts.length}:${partial}`,
+            command: app.name,
+            subPath: [top.name],
+            partial,
+            done: `/${app.name} ${top.name} `,
+            subChoices: subs.map((o) => o.name).filter((n) => n.includes(partial)),
+          };
+        }
+        const defs = sub.options ?? [];
+        const argIdx = parts.length - 3;
+        const opt = defs[argIdx];
+        if (!opt) return null;
+        return {
+          key: `opt:${app.name}:${top.name}:${sub.name}:${opt.name}:${partial}`,
+          command: app.name,
+          subPath: [top.name, sub.name],
+          partial,
+          done: `/${app.name} ${top.name} ${sub.name} ${parts.slice(2, 2 + argIdx).join(" ")}`.trimEnd() + " ",
+          option: opt,
+        };
+      }
+      const defs = top.options ?? [];
+      const argIdx = parts.length - 2;
+      const opt = defs[argIdx];
+      if (!opt) return null;
+      return {
+        key: `opt:${app.name}:${top.name}:${opt.name}:${partial}`,
+        command: app.name,
+        subPath: [top.name],
+        partial,
+        done: `/${app.name} ${top.name} ${parts.slice(1, 1 + argIdx).join(" ")}`.trimEnd() + " ",
+        option: opt,
+      };
     }
-  }
+    const idx = parts.length - 1;
+    const opt = app.options[idx];
+    if (!opt) return null;
+    return {
+      key: `opt:${app.name}:${opt.name}:${partial}`,
+      command: app.name,
+      subPath: [],
+      partial,
+      done: `/${app.name} ${parts.slice(0, idx).join(" ")}`.trimEnd() + " ",
+      option: opt,
+    };
+  }, [trimmed, appCommands]);
+
+  const remoteFor = argCtx?.option?.autocomplete && !argCtx.option.choices ? argCtx : null;
+  const remoteKey = remoteFor?.key ?? "";
+  const [remoteArgChoices, setRemoteArgChoices] = useState<{ key: string; values: string[] } | null>(null);
+  useEffect(() => {
+    if (!remoteKey || !remoteFor?.option) {
+      setRemoteArgChoices(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const q = new URLSearchParams({
+        name: remoteFor.command,
+        option: remoteFor.option!.name,
+        query: remoteFor.partial,
+        guildId: guildId ?? "",
+        subcommand: remoteFor.subPath.join(" "),
+        channelId,
+      });
+      try {
+        const res = await fetch(`/api/app-commands/autocomplete?${q.toString()}`);
+        const data = (await res.json().catch(() => ({}))) as { choices?: string[] };
+        if (!cancelled) setRemoteArgChoices({ key: remoteKey, values: res.ok ? data.choices ?? [] : [] });
+      } catch {
+        if (!cancelled) setRemoteArgChoices({ key: remoteKey, values: [] });
+      }
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteKey]);
+
+  const argSuggestions: string[] = !argCtx
+    ? []
+    : argCtx.subChoices
+      ? argCtx.subChoices
+      : argCtx.option?.choices?.length
+        ? argCtx.option.choices.filter((v) => v.toLowerCase().includes(argCtx.partial)).slice(0, 6)
+        : argCtx.option?.autocomplete && remoteArgChoices?.key === argCtx.key
+          ? remoteArgChoices.values.slice(0, 6)
+          : [];
+  const argCommandName = argCtx?.command ?? "";
+  const argChoiceFor = argCtx?.subChoices ? (argCtx.subPath.length ? `${argCtx.subPath.join(" ")} · subcommand` : "subcommand") : argCtx?.option?.name ?? "";
+  const argDone = argCtx?.done ?? "";
 
   function applyArgSuggestion(value: string) {
     setText(`${argDone}${/\s/.test(value) ? `"${value}"` : value} `);

@@ -10,6 +10,7 @@ export async function POST(req: NextRequest) {
     const args = {
       raw: typeof data.args === "string" ? data.args : "",
       options: data.options && typeof data.options === "object" ? (data.options as Record<string, unknown>) : undefined,
+      subcommand: typeof data.subcommand === "string" ? data.subcommand : undefined,
     };
     return json(runAppCommand(data.channelId, data.name, args, actorId(req)), 201);
   } catch (e) {

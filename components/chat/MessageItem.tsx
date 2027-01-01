@@ -431,6 +431,11 @@ export default function MessageItem({
             Forwarded from #{message.forwardedFrom.channelName} · {message.forwardedFrom.authorName}
           </p>
         )}
+        {message.ephemeralTo && (
+          <p className="mb-0.5 text-[11px] text-muted" data-testid="ephemeral-tag">
+            Only you can see this
+          </p>
+        )}
         {message.crosspostedFrom && (
           <p className="mb-0.5 text-[11px] text-muted" data-testid="crossposted-from">
             Announcement from #{message.crosspostedFrom.channelName}

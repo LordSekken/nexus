@@ -41,6 +41,7 @@ import type {
   AnnouncementFollow,
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
+import { getPendingAutocomplete, listPendingAutocomplete, resolveAutocomplete, waitForAutocomplete } from "./autocomplete";
 import { demoPasswordHash } from "./crypto";
 import { publish, hasSubscriber } from "./events";
 import { readUploadMeta, uploadIdFromUrl } from "./uploads";
@@ -502,7 +503,7 @@ export function getMentionMap(s: Store, memberId: string): Record<string, number
     if (notifyModeOf(s, ch, memberId) === "none") { out[ch.id] = 0; continue; }
     for (const m of s.messages) {
       if (m.channelId !== ch.id) continue;
-      if (m.authorId === memberId) continue;
+      if (m.authorId === memberId || m.ephemeralTo) continue;
       if (m.ts <= last) continue;
       const mentioned = ch.guildId === null || m.mentions.includes(memberId) || m.mentions.includes("everyone");
       if (mentioned) count++;
@@ -524,7 +525,7 @@ export function getUnreadMap(s: Store, memberId: string): Record<string, number>
     if (mode !== "none") {
       for (const m of s.messages) {
         if (m.channelId !== ch.id) continue;
-        if (m.authorId === memberId) continue;
+        if (m.authorId === memberId || m.ephemeralTo) continue;
         if (m.ts <= last) continue;
         if (mode === "mentions") {
           const mentioned = ch.guildId === null || m.mentions.includes(memberId) || m.mentions.includes("everyone");
@@ -616,7 +617,7 @@ export function getMessages(channelId: string, viewerId = ME): MessageView[] {
   const s = getStore();
   const blocked = s.settings[viewerId]?.blocked ?? [];
   return s.messages
-    .filter((m) => m.channelId === channelId && !blocked.includes(m.authorId))
+    .filter((m) => m.channelId === channelId && !blocked.includes(m.authorId) && (!m.ephemeralTo || m.ephemeralTo === viewerId))
     .sort((a, b) => a.ts.localeCompare(b.ts))
     .map((m) => viewMessage(m, viewerId));
 }
@@ -638,6 +639,8 @@ export type AddMessageInput = {
   forwardedFrom?: Message["forwardedFrom"];
   /** Skip permission checks (used by webhook execution after its own check). */
   trusted?: boolean;
+  /** Ephemeral: only this user sees the message (no notifications, sent only to them). */
+  ephemeralTo?: string;
 };
 
 export function addMessage(input: AddMessageInput): Message {
@@ -679,8 +682,8 @@ export function addMessage(input: AddMessageInput): Message {
     const parent = s.messages.find((m) => m.id === input.replyToId && m.channelId === input.channelId);
     if (!parent) throw new ApiError(404, "Reply target not found in this channel");
   }
-  // Slowmode check (moderators bypass)
-  if (!input.trusted && ch.slowmodeSec && ch.slowmodeSec > 0 && ch.guildId) {
+  // Slowmode check (moderators bypass; ephemeral bot replies are trusted)
+  if (!input.trusted && !input.ephemeralTo && ch.slowmodeSec && ch.slowmodeSec > 0 && ch.guildId) {
     const canManage = guildPermission(s, ch.guildId, input.authorId, "MANAGE_MESSAGES");
     if (!canManage) {
       const last = [...s.messages]
@@ -716,8 +719,14 @@ export function addMessage(input: AddMessageInput): Message {
     components: components && components.length ? components : undefined,
     stickerId,
     forwardedFrom: input.forwardedFrom,
+    ephemeralTo: input.ephemeralTo,
   };
   s.messages.push(msg);
+  // Ephemeral messages never notify anyone (the reply is already shown to its user).
+  if (msg.ephemeralTo) {
+    const notifBefore = s.notifications.length;
+    void notifBefore;
+  }
   // A new DM message reopens the DM for its recipients.
   if (ch.guildId === null) {
     for (const uid of ch.recipientIds ?? []) {
@@ -727,7 +736,7 @@ export function addMessage(input: AddMessageInput): Message {
   }
   const notifStart = s.notifications.length;
   // Notifications for mentioned users, DM recipients and reply targets
-  for (const uid of mentions) {
+  for (const uid of msg.ephemeralTo ? [] : mentions) {
     if (uid === input.authorId || uid === "everyone") continue;
     s.notifications.push({
       id: nextId(s, "n"),
@@ -740,7 +749,7 @@ export function addMessage(input: AddMessageInput): Message {
       read: false,
     });
   }
-  if (ch.guildId === null) {
+  if (ch.guildId === null && !msg.ephemeralTo) {
     for (const uid of ch.recipientIds ?? []) {
       if (uid === input.authorId) continue;
       s.notifications.push({
@@ -756,7 +765,7 @@ export function addMessage(input: AddMessageInput): Message {
     }
   }
   const replyTarget = input.replyToId ? s.messages.find((m) => m.id === input.replyToId) : null;
-  if (replyTarget && replyTarget.authorId !== input.authorId) {
+  if (replyTarget && replyTarget.authorId !== input.authorId && !msg.ephemeralTo) {
     s.notifications.push({
       id: nextId(s, "n"),
       userId: replyTarget.authorId,
@@ -786,7 +795,7 @@ export function addMessage(input: AddMessageInput): Message {
   if (selfState) selfState.mentions = 0;
   s.nextId++;
   persist(s);
-  publish({ type: "message.create", guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
+  publish({ type: "message.create", to: msg.ephemeralTo ? [msg.ephemeralTo] : undefined, guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
   return msg;
 }
 
@@ -2659,10 +2668,11 @@ export function interactionCallback(interactionId: string, actorId: string, body
   if (type === "reply") {
     const text = typeof body.text === "string" ? body.text : "";
     if (!text.trim()) throw new ApiError(400, "text required");
-    const out = addMessage({ channelId: it.channelId, authorId: actorId, text, trusted: true });
+    const ephemeral = body.ephemeral === true;
+    const out = addMessage({ channelId: it.channelId, authorId: actorId, text, trusted: true, ephemeralTo: ephemeral ? it.userId : undefined });
     it.answered = true;
     persist(s);
-    return { ok: true, message: viewMessage(out, actorId) };
+    return { ok: true, message: viewMessage(out, actorId), ephemeral };
   }
   if (type === "update") {
     if (!msg) throw new ApiError(400, "A command interaction has no message to update; use reply");
@@ -3101,25 +3111,94 @@ export function listAppCommands(guildId?: string | null): AppCommandView[] {
     .map((c) => viewAppCommand(s, c));
 }
 
-function cleanAppOption(raw: unknown, index: number): AppCommandOption {
+const APP_ARG_TYPES = ["string", "integer", "number", "boolean", "user", "role", "channel"];
+const APP_SUB_TYPES = ["subcommand", "subcommand_group"];
+const APP_ARG_NAME = /^[a-z0-9_-]{1,32}$/;
+
+function appOptionName(raw: unknown, index: number): string {
+  const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!APP_ARG_NAME.test(name)) throw new ApiError(400, `Option ${index + 1}: name must be 1-32 lowercase letters, digits, - or _`);
+  return name;
+}
+
+function cleanAppArg(raw: unknown, index: number): AppCommandOption {
   const o = (raw ?? {}) as Record<string, unknown>;
-  const name = typeof o.name === "string" ? o.name.trim().toLowerCase() : "";
-  if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, `Option ${index + 1}: name must be 1-32 lowercase letters, digits, - or _`);
-  const type = String(o.type ?? "string") as AppCommandOption["type"];
-  if (!APP_COMMAND_OPTION_TYPES.includes(type)) throw new ApiError(400, `Option ${name}: type must be string, integer, number or boolean`);
+  const name = appOptionName(o.name, index);
+  const type = String(o.type ?? "string");
+  if (!APP_ARG_TYPES.includes(type)) {
+    throw new ApiError(400, `Option ${name}: type must be one of string, integer, number, boolean, user, role, channel`);
+  }
   const out: AppCommandOption = {
     name,
-    type,
+    type: type as AppCommandOption["type"],
     description: typeof o.description === "string" ? o.description.trim().slice(0, 100) : undefined,
     required: o.required === true,
   };
   if (Array.isArray(o.choices) && o.choices.length > 0) {
+    if (!["string", "integer", "number"].includes(type)) {
+      throw new ApiError(400, `Option ${name}: choices are only allowed for string, integer and number`);
+    }
     if (o.choices.length > 25) throw new ApiError(400, `Option ${name}: at most 25 choices`);
     out.choices = o.choices.map((v) => String(v).trim().slice(0, 100)).filter(Boolean);
     if (out.choices.length === 0) throw new ApiError(400, `Option ${name}: choices cannot be empty`);
   }
-  if (o.autocomplete === true) out.autocomplete = true;
+  if (o.autocomplete === true) {
+    if (!["string", "integer", "number"].includes(type)) {
+      throw new ApiError(400, `Option ${name}: autocomplete is only allowed for string, integer and number`);
+    }
+    if (out.choices) throw new ApiError(400, `Option ${name}: use either choices or autocomplete, not both`);
+    out.autocomplete = true;
+  }
   return out;
+}
+
+function cleanSubcommand(raw: unknown, index: number): AppCommandOption {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const name = appOptionName(o.name, index);
+  const rawOpts = o.options === undefined ? [] : o.options;
+  if (!Array.isArray(rawOpts) || rawOpts.length > 10) throw new ApiError(400, `Subcommand ${name}: options must be an array of 0 to 10 items`);
+  const options = rawOpts.map((x, i) => {
+    const t = String(((x ?? {}) as Record<string, unknown>).type ?? "string");
+    if (APP_SUB_TYPES.includes(t)) throw new ApiError(400, `Subcommand ${name}: subcommands cannot be nested`);
+    return cleanAppArg(x, i);
+  });
+  if (new Set(options.map((x) => x.name)).size !== options.length) throw new ApiError(400, `Subcommand ${name}: option names must be unique`);
+  return {
+    name,
+    type: "subcommand",
+    description: typeof o.description === "string" ? o.description.trim().slice(0, 100) : undefined,
+    options,
+  };
+}
+
+function cleanAppOption(raw: unknown, index: number): AppCommandOption {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const type = String(o.type ?? "string");
+  if (type === "subcommand") return cleanSubcommand(raw, index);
+  if (type === "subcommand_group") {
+    const name = appOptionName(o.name, index);
+    const rawSubs = o.options;
+    if (!Array.isArray(rawSubs) || rawSubs.length < 1 || rawSubs.length > 25) {
+      throw new ApiError(400, `Subcommand group ${name}: needs 1 to 25 subcommands`);
+    }
+    const subs = rawSubs.map((x, i) => {
+      const t = String(((x ?? {}) as Record<string, unknown>).type ?? "");
+      if (t !== "subcommand") throw new ApiError(400, `Subcommand group ${name}: each item must be a subcommand`);
+      return cleanSubcommand(x, i);
+    });
+    if (new Set(subs.map((x) => x.name)).size !== subs.length) throw new ApiError(400, `Subcommand group ${name}: subcommand names must be unique`);
+    return {
+      name,
+      type: "subcommand_group",
+      description: typeof o.description === "string" ? o.description.trim().slice(0, 100) : undefined,
+      options: subs,
+    };
+  }
+  return cleanAppArg(raw, index);
+}
+
+function isSubOption(o: AppCommandOption): boolean {
+  return o.type === "subcommand" || o.type === "subcommand_group";
 }
 
 /** A bot registers (or replaces) a slash command. POST /api/app-commands with the bot token. */
@@ -3131,7 +3210,7 @@ export function registerAppCommand(
   const bot = s.bots.find((b) => b.id === botId);
   if (!bot) throw new ApiError(401, "Bot token required");
   const name = typeof input.name === "string" ? input.name.trim().replace(/^\//, "").toLowerCase() : "";
-  if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "name must be 1-32 lowercase letters, digits, - or _");
+  if (!APP_ARG_NAME.test(name)) throw new ApiError(400, "name must be 1-32 lowercase letters, digits, - or _");
   const description = typeof input.description === "string" ? input.description.trim().slice(0, 100) : "";
   if (!description) throw new ApiError(400, "description is required");
   let guildId: string | null = null;
@@ -3140,8 +3219,13 @@ export function registerAppCommand(
     guildId = input.guildId;
   }
   const rawOptions = input.options === undefined ? [] : input.options;
-  if (!Array.isArray(rawOptions) || rawOptions.length > 10) throw new ApiError(400, "options must be an array of 0 to 10 items");
+  if (!Array.isArray(rawOptions) || rawOptions.length > 25) throw new ApiError(400, "options must be an array of 0 to 25 items");
   const options = rawOptions.map((o, i) => cleanAppOption(o, i));
+  if (options.length > 0) {
+    const subs = options.filter(isSubOption);
+    if (subs.length > 0 && subs.length !== options.length) throw new ApiError(400, "Cannot mix subcommands with arguments at the top level");
+    if (subs.length === 0 && options.length > 10) throw new ApiError(400, "A command can have 0 to 10 arguments, or subcommands");
+  }
   if (new Set(options.map((o) => o.name)).size !== options.length) throw new ApiError(400, "Option names must be unique");
   const existing = (s.appCommands ?? []).find((c) => c.botId === bot.id && c.guildId === guildId && c.name === name);
   if (existing) {
@@ -3166,18 +3250,59 @@ export function deleteAppCommand(name: string, guildId: string | null, botId: st
 }
 
 function parseCommandTokens(raw: string): string[] {
+  // Tokens: plain words, "quoted words", name:"quoted value", name:value.
   const out: string[] = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  const re = /([a-z0-9_-]+):"([^"]*)"|([a-z0-9_-]+):'([^']*)'|"([^"]*)"|'([^']*)'|(\S+)/gi;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(raw))) out.push(m[1] ?? m[2] ?? m[3] ?? "");
+  while ((m = re.exec(raw))) {
+    if (m[1] !== undefined) out.push(`${m[1].toLowerCase()}:${m[2]}`);
+    else if (m[3] !== undefined) out.push(`${m[3].toLowerCase()}:${m[4]}`);
+    else out.push(m[5] ?? m[6] ?? m[7] ?? "");
+  }
   return out;
 }
 
-/** Run a bot slash command: validate arguments, create a command interaction and send it to the bot. */
+/** Human-readable usage line for a command or subcommand, for error messages. */
+function commandUsage(cmdName: string, defs: AppCommandOption[], prefix: string[] = []): string {
+  const sub = defs.filter(isSubOption);
+  if (sub.length === 0) {
+    const hint = defs.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" ");
+    return `/${[cmdName, ...prefix].join(" ")}${hint ? " " + hint : ""}`;
+  }
+  const parts: string[] = [];
+  for (const o of sub) {
+    if (o.type === "subcommand_group") {
+      for (const sc of o.options ?? []) parts.push(commandUsage(cmdName, sc.options ?? [], [...prefix, o.name, sc.name]));
+    } else {
+      parts.push(commandUsage(cmdName, o.options ?? [], [...prefix, o.name]));
+    }
+  }
+  return parts.join(" | ");
+}
+
+function resolveMemberArg(s: Store, ch: Channel, raw: string): Member {
+  const clean = raw.replace(/^<@!?/, "").replace(/>$/, "").replace(/^@/, "").trim();
+  const m = s.members.find((x) => x.id === clean) ?? s.members.find((x) => x.name.toLowerCase() === clean.toLowerCase());
+  if (!m) return undefined as unknown as Member;
+  return ch.guildId && !isGuildMember(s, ch.guildId, m.id) ? (undefined as unknown as Member) : m;
+}
+
+function resolveRoleArg(s: Store, guildId: string | null, raw: string): Role | undefined {
+  if (!guildId) return undefined;
+  const clean = raw.replace(/^@/, "").trim().toLowerCase();
+  return s.roles.find((r) => r.guildId === guildId && (r.id === raw || r.name.replace(/^@/, "").toLowerCase() === clean));
+}
+
+function resolveChannelArg(s: Store, guildId: string | null, raw: string): Channel | undefined {
+  const clean = raw.replace(/^#/, "").trim().toLowerCase();
+  return s.channels.find((c) => (!guildId || c.guildId === guildId) && c.type !== "dm" && c.type !== "group-dm" && (c.id === raw || c.name.toLowerCase() === clean));
+}
+
+/** Run a bot slash command: resolve subcommand, validate typed arguments, create a command interaction and send it to the bot. */
 export function runAppCommand(
   channelId: string,
   name: string,
-  args: { raw?: string; options?: Record<string, unknown> },
+  args: { raw?: string; options?: Record<string, unknown>; subcommand?: string },
   userId = ME,
 ): { interaction: Record<string, unknown>; command: { name: string; description: string; options: AppCommandOption[] } } {
   const s = getStore();
@@ -3190,39 +3315,92 @@ export function runAppCommand(
   if (!cmd) throw new ApiError(404, `Unknown command: /${clean}`);
   const tokens = parseCommandTokens(typeof args.raw === "string" ? args.raw : "");
   const provided = args.options && typeof args.options === "object" ? args.options : {};
-  const values: Record<string, string> = {};
-  const hint = cmd.options.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" ");
-  cmd.options.forEach((opt, i) => {
-    const rawVal = provided[opt.name] !== undefined ? provided[opt.name] : tokens[i];
-    if (rawVal === undefined || rawVal === null || String(rawVal) === "") {
-      if (opt.required) throw new ApiError(400, `Missing argument: ${opt.name}. Use: /${cmd.name} ${hint}`);
-      return;
+
+  // Subcommands: "/tag manage show name". A caller can also pass "subcommand": "manage show".
+  let defs = cmd.options;
+  const subPath: string[] = [];
+  if (cmd.options.length > 0 && cmd.options.every(isSubOption)) {
+    const pathTokens = typeof args.subcommand === "string" && args.subcommand.trim() ? args.subcommand.trim().toLowerCase().split(/\s+/) : tokens.slice();
+    const isFromTokens = !(typeof args.subcommand === "string" && args.subcommand.trim());
+    const top = cmd.options.find((o) => o.name === pathTokens[0]);
+    if (!top) {
+      throw new ApiError(400, pathTokens[0] ? `Unknown subcommand: ${pathTokens[0]}. Use: ${commandUsage(cmd.name, cmd.options)}` : `Missing subcommand. Use: ${commandUsage(cmd.name, cmd.options)}`);
     }
+    subPath.push(top.name);
+    let consumed = 1;
+    if (top.type === "subcommand_group") {
+      const second = (top.options ?? []).find((o) => o.name === pathTokens[1]);
+      if (!second) {
+        throw new ApiError(400, pathTokens[1] ? `Unknown subcommand: ${top.name} ${pathTokens[1]}. Use: ${commandUsage(cmd.name, cmd.options)}` : `Missing subcommand for ${top.name}. Use: ${commandUsage(cmd.name, cmd.options)}`);
+      }
+      subPath.push(second.name);
+      consumed = 2;
+      defs = second.options ?? [];
+    } else {
+      defs = top.options ?? [];
+    }
+    if (isFromTokens) tokens.splice(0, consumed);
+  }
+
+  const argNames = new Set(defs.map((o) => o.name));
+  const named: Record<string, string> = {};
+  const positional: string[] = [];
+  for (const t of tokens) {
+    const m = /^([a-z0-9_-]+):([\s\S]*)$/.exec(t);
+    const key = m ? m[1].toLowerCase() : "";
+    if (m && argNames.has(key) && named[key] === undefined && provided[key] === undefined) named[key] = m[2];
+    else positional.push(t);
+  }
+  const values: Record<string, string> = {};
+  const prefix = [cmd.name, ...subPath].join(" ");
+  let posIdx = 0;
+  for (const opt of defs) {
+    const rawVal = provided[opt.name] !== undefined ? provided[opt.name] : named[opt.name] !== undefined ? named[opt.name] : positional[posIdx++];
+    if (rawVal === undefined || rawVal === null || String(rawVal) === "") {
+      if (opt.required) throw new ApiError(400, `Missing argument: ${opt.name}. Use: /${prefix} ${defs.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" ")}`);
+      continue;
+    }
+    const str = String(rawVal);
     if (opt.type === "integer") {
-      const n = Number(rawVal);
+      const n = Number(str);
       if (!Number.isInteger(n)) throw new ApiError(400, `Argument ${opt.name} must be a whole number`);
-      if (opt.choices && !opt.choices.includes(String(rawVal))) throw new ApiError(400, `Argument ${opt.name} must be one of: ${opt.choices.join(", ")}`);
+      if (opt.choices && !opt.choices.includes(str)) throw new ApiError(400, `Argument ${opt.name}: ${str} is not one of: ${opt.choices.join(", ")}`);
       values[opt.name] = String(n);
     } else if (opt.type === "number") {
-      const n = Number(rawVal);
+      const n = Number(str);
       if (!Number.isFinite(n)) throw new ApiError(400, `Argument ${opt.name} must be a number`);
+      if (opt.choices && !opt.choices.includes(str)) throw new ApiError(400, `Argument ${opt.name}: ${str} is not one of: ${opt.choices.join(", ")}`);
       values[opt.name] = String(n);
     } else if (opt.type === "boolean") {
-      const t = String(rawVal).toLowerCase();
+      const t = str.toLowerCase();
       if (["true", "1", "yes", "on"].includes(t)) values[opt.name] = "true";
       else if (["false", "0", "no", "off"].includes(t)) values[opt.name] = "false";
       else throw new ApiError(400, `Argument ${opt.name} must be true or false`);
+    } else if (opt.type === "user") {
+      const m = resolveMemberArg(s, ch, str);
+      if (!m) throw new ApiError(400, `Argument ${opt.name}: user "${str}" was not found in this server`);
+      values[opt.name] = m.id;
+    } else if (opt.type === "role") {
+      const r = resolveRoleArg(s, guildId, str);
+      if (!r) throw new ApiError(400, `Argument ${opt.name}: role "${str}" was not found in this server`);
+      values[opt.name] = r.id;
+    } else if (opt.type === "channel") {
+      const c = resolveChannelArg(s, guildId, str);
+      if (!c) throw new ApiError(400, `Argument ${opt.name}: channel "${str}" was not found in this server`);
+      values[opt.name] = c.id;
     } else {
-      if (opt.choices && !opt.choices.includes(String(rawVal))) throw new ApiError(400, `Argument ${opt.name} must be one of: ${opt.choices.join(", ")}`);
-      values[opt.name] = String(rawVal).slice(0, 500);
+      if (opt.choices && !opt.choices.includes(str)) throw new ApiError(400, `Argument ${opt.name}: ${str} is not one of: ${opt.choices.join(", ")}`);
+      values[opt.name] = str.slice(0, 500);
     }
-  });
+  }
+  const subcommand = subPath.join(" ");
   const interaction: Interaction = {
     id: nextId(s, "int"),
     type: "command",
-    customId: `command:${cmd.name}`,
+    customId: subcommand ? `command:${cmd.name}:${subPath.join(":")}` : `command:${cmd.name}`,
     messageId: "",
     botId: cmd.botId,
+    subcommand: subcommand || undefined,
     channelId: ch.id,
     guildId: ch.guildId,
     userId,
@@ -3242,6 +3420,7 @@ export function runAppCommand(
       type: "command",
       custom_id: interaction.customId,
       command_name: cmd.name,
+      subcommand: subcommand || undefined,
       options: values,
       channel_id: ch.id,
       guild_id: ch.guildId,
@@ -3255,6 +3434,7 @@ export function runAppCommand(
       type: "command",
       customId: interaction.customId,
       commandName: cmd.name,
+      subcommand: subcommand || undefined,
       args: values,
       channelId: ch.id,
       guildId: ch.guildId,
@@ -3266,14 +3446,75 @@ export function runAppCommand(
   };
 }
 
-/** Autocomplete choices for one option of a bot command. */
-export function autocompleteAppCommand(guildId: string | null, name: string, option: string, query: string): string[] {
+/** Autocomplete choices for one argument of a bot command (subcommand path optional). */
+export async function autocompleteAppCommand(
+  guildId: string | null,
+  name: string,
+  option: string,
+  query: string,
+  subcommand = "",
+  actorId = ME,
+  channelId?: string | null,
+): Promise<string[]> {
   const s = getStore();
   const clean = (name ?? "").trim().replace(/^\//, "").toLowerCase();
   const cmd = (s.appCommands ?? []).find((c) => c.name === clean && !!guildId && c.guildId === guildId) ?? (s.appCommands ?? []).find((c) => c.name === clean && c.guildId === null);
   if (!cmd) return [];
-  const opt = cmd.options.find((o) => o.name === option);
-  if (!opt || !opt.choices) return [];
+  let defs = cmd.options;
+  if (defs.length > 0 && defs.every(isSubOption)) {
+    const path = (subcommand ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const top = defs.find((o) => o.name === path[0]);
+    if (!top) return [];
+    if (top.type === "subcommand_group") {
+      const second = (top.options ?? []).find((o) => o.name === path[1]);
+      if (!second) return [];
+      defs = second.options ?? [];
+    } else {
+      defs = top.options ?? [];
+    }
+  }
+  const opt = defs.find((o) => o.name === option);
+  if (!opt) return [];
   const q = (query ?? "").toLowerCase();
-  return opt.choices.filter((v) => v.toLowerCase().includes(q)).slice(0, 25);
+  if (opt.choices) return opt.choices.filter((v) => v.toLowerCase().includes(q)).slice(0, 25);
+  if (opt.autocomplete) {
+    const timeout = Number(process.env.NEXUS_AUTOCOMPLETE_TIMEOUT_MS ?? 900);
+    const choices = await waitForAutocomplete(
+      cmd.botId,
+      {
+        command_name: cmd.name,
+        subcommand: subcommand || undefined,
+        option: opt.name,
+        query: query ?? "",
+        guild_id: guildId,
+        channel_id: channelId ?? undefined,
+        user_id: actorId,
+      },
+      Number.isFinite(timeout) && timeout > 0 ? timeout : 900,
+    );
+    return choices.map((c) => c.value).filter(Boolean).slice(0, 25);
+  }
+  return [];
 }
+
+/** A bot answers an autocomplete request with its own choices (strings or { name, value }). */
+export function answerAutocomplete(id: string, actorId: string, body: Record<string, unknown>): { ok: true; count: number } {
+  const entry = getPendingAutocomplete(id);
+  if (!entry) throw new ApiError(404, "Autocomplete request not found or expired");
+  if (entry.botId !== actorId) throw new ApiError(403, "Only the bot that owns this command can answer autocomplete");
+  const raw = Array.isArray(body.choices) ? body.choices : [];
+  const choices = raw
+    .slice(0, 25)
+    .map((c: unknown) => {
+      if (typeof c === "string") return { name: c.slice(0, 100), value: c.slice(0, 100) };
+      const o = (c ?? {}) as Record<string, unknown>;
+      const value = typeof o.value === "string" ? o.value.slice(0, 100) : "";
+      const name = typeof o.name === "string" && o.name.trim() ? o.name.slice(0, 100) : value;
+      return { name, value };
+    })
+    .filter((c) => c.value);
+  resolveAutocomplete(id, choices);
+  return { ok: true, count: choices.length };
+}
+
+export { listPendingAutocomplete };
