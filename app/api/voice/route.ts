@@ -5,11 +5,13 @@ import {
   getAllVoiceState,
   getVisibleVoiceState,
   approveSpeaker,
+  denySpeaker,
   joinVoice,
   leaveVoice,
   moveToAudience,
   raiseHand,
   setVoiceState,
+  stageSpeakerQueue,
 } from "@/lib/voice";
 
 export const dynamic = "force-dynamic";
@@ -57,14 +59,19 @@ export async function POST(req: NextRequest) {
       const p = raiseHand(actor, !!data.raised);
       return json({ ok: true, me: p, voice: getVisibleVoiceState(actor) });
     }
-    if (action === "approveSpeaker" || action === "moveToAudience") {
+    if (action === "approveSpeaker" || action === "moveToAudience" || action === "denySpeaker") {
       const channelId = String(data.channelId ?? "");
       const userId = String(data.userId ?? "");
       if (!channelId || !userId) return json({ error: "channelId and userId required" }, 400);
-      const p = action === "approveSpeaker" ? approveSpeaker(channelId, userId, actor) : moveToAudience(channelId, userId, actor);
-      return json({ ok: true, member: p, voice: getVisibleVoiceState(actor) });
+      const p =
+        action === "approveSpeaker"
+          ? approveSpeaker(channelId, userId, actor)
+          : action === "denySpeaker"
+            ? denySpeaker(channelId, userId, actor)
+            : moveToAudience(channelId, userId, actor);
+      return json({ ok: true, member: p, queue: stageSpeakerQueue(channelId), voice: getVisibleVoiceState(actor) });
     }
-    return json({ error: "action must be join, leave, state, raiseHand, approveSpeaker or moveToAudience" }, 400);
+    return json({ error: "action must be join, leave, state, raiseHand, approveSpeaker, denySpeaker or moveToAudience" }, 400);
   } catch (e) {
     return errorResponse(e);
   }

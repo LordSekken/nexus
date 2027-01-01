@@ -28,9 +28,20 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
   const myP = participants.find((p) => p.userId === boot.me);
   const myRole: "speaker" | "audience" = isStage ? myP?.role ?? "audience" : "speaker";
   const speakers = isStage ? participants.filter((p) => (p.role ?? "speaker") === "speaker") : participants;
-  const audience = isStage ? participants.filter((p) => (p.role ?? "speaker") === "audience") : [];
-  const canModerate = isStage && !!channel.guildId && canChannel(channel.id, "MANAGE_CHANNELS");
+  const audience = isStage
+    ? participants
+        .filter((p) => (p.role ?? "speaker") === "audience")
+        .slice()
+        .sort((a, b) => Number(!!b.handRaised) - Number(!!a.handRaised))
+    : [];
+  const canModerate = isStage && !!channel.guildId && canChannel(channel.id, "MOVE_MEMBERS");
   const speakerOnly = isStage && myRole !== "speaker";
+
+  // If the server mutes us (moved to the audience, or joined as a listener), turn the local microphone off.
+  useEffect(() => {
+    if (joined && isStage && myP?.muted && !voice.muted) voice.toggleMute();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined, isStage, myP?.muted, voice.muted]);
 
   async function stageAction(payload: Record<string, unknown>, okMsg?: string) {
     const res = await fetch("/api/voice", {
@@ -220,7 +231,26 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
                   })}
               </div>
             )}
-            <p className="mb-1 mt-3 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <p className="mb-1 mt-3 text-[11px] font-semibold uppercase tracking-wide text-muted">Speakers · {speakers.length}</p>
+            <div className="mb-2 flex flex-wrap gap-1.5" data-testid="stage-speakers">
+              {speakers.length === 0 && <span className="text-xs text-muted">No speakers on stage.</span>}
+              {speakers.map((p) => {
+                const m = memberOf(p.userId);
+                if (!m) return null;
+                return (
+                  <span
+                    key={p.userId}
+                    data-testid={`stage-speaker-${p.userId}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-input px-2.5 py-1 text-xs text-primary"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--c-online)]" />
+                    {m.name}
+                    {p.userId === boot.me ? " (you)" : ""}
+                  </span>
+                );
+              })}
+            </div>
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
               Audience · {audience.length}
             </p>
             {audience.length === 0 && <p className="text-xs text-muted">No one is in the audience.</p>}
@@ -240,14 +270,24 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
                     </span>
                   )}
                   {p.handRaised && (myRole === "speaker" || canModerate) && (
-                    <button
-                      type="button"
-                      data-testid={`stage-approve-${p.userId}`}
-                      onClick={() => void stageAction({ action: "approveSpeaker", channelId: channel.id, userId: p.userId }, `${m.name} is now a speaker`)}
-                      className="rounded-lg bg-[var(--c-accent)] px-2.5 py-1 text-xs font-semibold text-white ring-accent"
-                    >
-                      Invite to speak
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        data-testid={`stage-approve-${p.userId}`}
+                        onClick={() => void stageAction({ action: "approveSpeaker", channelId: channel.id, userId: p.userId }, `${m.name} is now a speaker`)}
+                        className="rounded-lg bg-[var(--c-accent)] px-2.5 py-1 text-xs font-semibold text-white ring-accent"
+                      >
+                        Invite to speak
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`stage-deny-${p.userId}`}
+                        onClick={() => void stageAction({ action: "denySpeaker", channelId: channel.id, userId: p.userId }, `Denied ${m.name}'s request to speak`)}
+                        className="rounded-lg bg-input px-2.5 py-1 text-xs font-semibold text-primary ring-accent"
+                      >
+                        Deny
+                      </button>
+                    </>
                   )}
                 </div>
               );

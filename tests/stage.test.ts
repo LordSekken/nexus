@@ -46,12 +46,12 @@ describe("Batch 14: stage channels", () => {
     const meIn = await voice({ action: "join", channelId: stageId }, "me");
     expect(meIn.status).toBe(200);
     expect(meIn.data.participants).toHaveLength(1);
-    expect(meIn.data.participants[0]).toMatchObject({ userId: "me", role: "speaker", handRaised: false });
+    expect(meIn.data.participants[0]).toMatchObject({ userId: "me", role: "speaker", handRaised: false, muted: false });
 
     const kaiIn = await voice({ action: "join", channelId: stageId }, "kai");
     expect(kaiIn.status).toBe(200);
     const kai = kaiIn.data.participants.find((p: { userId: string }) => p.userId === "kai");
-    expect(kai).toMatchObject({ role: "audience", handRaised: false });
+    expect(kai).toMatchObject({ role: "audience", handRaised: false, muted: true });
 
     // the room state from GET shows both with their roles
     const state = await call(voiceGET as unknown as Handler, "/api/voice", { method: "GET", user: "kai" });
@@ -95,7 +95,7 @@ describe("Batch 14: stage channels", () => {
     const s = getStore();
     const role = s.roles.find((r) => r.id === g)!;
     // give mira MANAGE_CHANNELS through a new role
-    const modRole = { id: "role-stage-mod", guildId: g, name: "Stage Mods", color: "#f00", permissions: ["MANAGE_CHANNELS"], memberIds: ["mira"], position: 1 };
+    const modRole = { id: "role-stage-mod", guildId: g, name: "Stage Mods", color: "#f00", permissions: ["MOVE_MEMBERS"], memberIds: ["mira"], position: 1 };
     s.roles.push(modRole as never);
     role.memberIds = role.memberIds.filter((id) => id !== "mira");
     const demoteMe = await voice({ action: "moveToAudience", channelId: stageId, userId: "me" }, "mira");
@@ -128,6 +128,76 @@ describe("Batch 14: stage channels", () => {
     expect(missing.status).toBe(400);
     expect(v1.status).toBe(200);
   });
+
+  it("listen-only: the audience stays muted on the server until invited; request-to-speak queue with approve and deny", async () => {
+    const { guildId, stageId } = await setup();
+    await voice({ action: "join", channelId: stageId }, "me");
+    const kaiIn = await voice({ action: "join", channelId: stageId }, "kai");
+    const kaiP = kaiIn.data.participants.find((p: { userId: string }) => p.userId === "kai");
+    expect(kaiP).toMatchObject({ role: "audience", muted: true });
+    await voice({ action: "join", channelId: stageId }, "mira");
+
+    // a listener cannot turn on the microphone, camera or screen share
+    const unmute = await voice({ action: "state", muted: false }, "kai");
+    expect(unmute.status).toBe(403);
+    expect(unmute.data.error).toContain("audience");
+    const cam = await voice({ action: "state", camera: true }, "kai");
+    expect(cam.status).toBe(403);
+    const scr = await voice({ action: "state", screen: true }, "kai");
+    expect(scr.status).toBe(403);
+    // server state still shows kai muted
+    const st = await call(voiceGET, "/api/voice", { method: "GET", user: "kai" });
+    expect(st.data.voice[stageId].find((p: { userId: string }) => p.userId === "kai").muted).toBe(true);
+
+    // request-to-speak queue: hands go in the order they were raised
+    const hand1 = await voice({ action: "raiseHand", raised: true }, "kai");
+    expect(hand1.status).toBe(200);
+    expect(hand1.data.me.handRaised).toBe(true);
+    expect(typeof hand1.data.me.requestedAt).toBe("string");
+    await new Promise((r) => setTimeout(r, 8));
+    await voice({ action: "raiseHand", raised: true }, "mira");
+    const { stageSpeakerQueue } = await import("@/lib/voice");
+    expect(stageSpeakerQueue(stageId).map((p: { userId: string }) => p.userId)).toEqual(["kai", "mira"]);
+
+    // another listener cannot approve or deny
+    const kaiApprove = await voice({ action: "approveSpeaker", channelId: stageId, userId: "mira" }, "kai");
+    expect(kaiApprove.status).toBe(403);
+    const kaiDeny = await voice({ action: "denySpeaker", channelId: stageId, userId: "mira" }, "kai");
+    expect(kaiDeny.status).toBe(403);
+
+    // the speaker denies kai: the request leaves the queue and kai stays muted
+    const denied = await voice({ action: "denySpeaker", channelId: stageId, userId: "kai" }, "me");
+    expect(denied.status).toBe(200);
+    expect(denied.data.member).toMatchObject({ userId: "kai", handRaised: false });
+    expect(denied.data.queue.map((p: { userId: string }) => p.userId)).toEqual(["mira"]);
+    expect((await voice({ action: "state", muted: false }, "kai")).status).toBe(403);
+    const denyAgain = await voice({ action: "denySpeaker", channelId: stageId, userId: "kai" }, "me");
+    expect(denyAgain.status).toBe(400);
+
+    // the speaker invites mira: server turns the microphone on and mira may speak
+    const approved = await voice({ action: "approveSpeaker", channelId: stageId, userId: "mira" }, "me");
+    expect(approved.status).toBe(200);
+    expect(approved.data.member).toMatchObject({ role: "speaker", muted: false, handRaised: false });
+    const miraSpeak = await voice({ action: "state", muted: true }, "mira");
+    expect(miraSpeak.status).toBe(200);
+    const miraUnmute = await voice({ action: "state", muted: false }, "mira");
+    expect(miraUnmute.status).toBe(200);
+    expect(miraUnmute.data.me.muted).toBe(false);
+
+    // back to the audience: muted again and blocked again
+    const back = await voice({ action: "moveToAudience", channelId: stageId, userId: "mira" }, "me");
+    expect(back.status).toBe(200);
+    expect(back.data.member).toMatchObject({ role: "audience", muted: true });
+    expect((await voice({ action: "state", muted: false }, "mira")).status).toBe(403);
+
+    // a member with Move Members is allowed to unmute even while in the audience
+    const s = getStore();
+    s.roles.push({ id: "role-stage-mod2", guildId, name: "Stage Mods", color: "#f00", permissions: ["MOVE_MEMBERS"], memberIds: ["mira"], position: 1 } as never);
+    const modUnmute = await voice({ action: "state", muted: false }, "mira");
+    expect(modUnmute.status).toBe(200);
+    expect(modUnmute.data.me.muted).toBe(false);
+  });
+
 });
 
 function setupGuildId(): string {

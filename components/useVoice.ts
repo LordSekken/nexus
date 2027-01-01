@@ -12,6 +12,7 @@ export type VoiceParticipant = {
   joinedAt: string;
   role?: "speaker" | "audience";
   handRaised?: boolean;
+  requestedAt?: string;
 };
 
 export type VoiceApi = {
@@ -368,6 +369,12 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
         channelRef.current = targetChannelId;
         setChannelId(targetChannelId);
         if (data.voice) setRooms(data.voice);
+        // Stage listener: the server joins us muted; keep the microphone track off.
+        const mine = (data.participants ?? []).find((p) => p.userId === meRef.current);
+        if (mine?.muted) {
+          mutedRef.current = true;
+          setMuted(true);
+        }
         applyTrack();
         // The newcomers send offers; existing peers answer.
         for (const p of data.participants ?? []) {

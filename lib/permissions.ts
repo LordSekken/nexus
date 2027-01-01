@@ -35,6 +35,7 @@ export const PERMISSIONS: PermDef[] = [
   { key: "CREATE_THREADS", label: "Create Threads", description: "Start threads in the channel.", group: "Text" },
   { key: "MANAGE_THREADS", label: "Manage Threads", description: "Edit and delete threads.", group: "Text" },
   { key: "MANAGE_WEBHOOKS", label: "Manage Webhooks", description: "Create and delete webhooks.", group: "Advanced" },
+  { key: "MOVE_MEMBERS", label: "Move Members", description: "Move people between speakers and the audience on a stage, and invite or deny speakers. Holders can also speak on a stage.", group: "Voice" },
   { key: "ADMINISTRATOR", label: "Administrator", description: "Grants every permission and bypasses channel overrides.", group: "Advanced" },
 ];
 
