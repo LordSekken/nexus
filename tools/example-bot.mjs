@@ -34,6 +34,23 @@ const me = await api("GET", "/api/bot/me");
 if (!me.ok) process.exit(1);
 console.log(`Bot online as ${me.data.bot.name} (${me.data.bot.id})`);
 
+// Register two slash commands for the server (change GUILD to your server id, or remove
+// guildId from the body to make the command global). Members see them in the "/" picker.
+const GUILD = process.env.NEXUS_GUILD ?? "g-nexus";
+const echo = await api("POST", "/api/app-commands", {
+  name: "echo",
+  description: "Repeat your words",
+  guildId: GUILD,
+  options: [{ name: "text", description: "What to repeat", type: "string", required: true }],
+});
+const roll = await api("POST", "/api/app-commands", {
+  name: "roll",
+  description: "Roll a dice",
+  guildId: GUILD,
+  options: [{ name: "sides", description: "How many sides", type: "integer", required: false, choices: ["6", "20"] }],
+});
+if (echo.ok && roll.ok) console.log(`Slash commands ready in ${GUILD}: /echo <text>, /roll [sides] (type / in the composer)`);
+
 const demoIdx = process.argv.indexOf("--demo");
 if (demoIdx > 0) {
   const channelId = process.argv[demoIdx + 1] ?? "general";
@@ -51,6 +68,16 @@ async function answer(interaction, body) {
 }
 
 async function onInteraction(it) {
+  if (it.type === "command") {
+    // A member ran one of the slash commands above. it.options holds the parsed arguments.
+    if (it.command_name === "echo") {
+      await answer(it, { type: "reply", text: `Echo: ${it.options?.text ?? ""}` });
+    } else if (it.command_name === "roll") {
+      const sides = Number(it.options?.sides ?? 6);
+      await answer(it, { type: "reply", text: `Rolled a d${sides}: ${1 + Math.floor(Math.random() * sides)}` });
+    }
+    return;
+  }
   if (it.type === "modal_submit") {
     // The user filled in the form that the bot asked for with a modal answer.
     if (it.custom_id === "feedback_submit") {

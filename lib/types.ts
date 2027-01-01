@@ -22,9 +22,11 @@ export type BotModal = { title: string; custom_id: string; inputs: BotModalInput
 
 export type Interaction = {
   id: string;
-  type: "component" | "modal_submit";
+  type: "component" | "modal_submit" | "command";
   customId: string;
   messageId: string;
+  /** Bot that owns a slash-command interaction. */
+  botId?: string;
   channelId: string;
   guildId: string | null;
   userId: string;
@@ -410,6 +412,30 @@ export type SlashCommand = {
   createdBy?: string;
 };
 
+/** App (slash) command options a bot registers with its command. */
+export type AppCommandOption = {
+  name: string;
+  description?: string;
+  type: "string" | "integer" | "number" | "boolean";
+  required?: boolean;
+  /** Fixed choices (autocomplete list). Values are strings; integer/number parse them. */
+  choices?: string[];
+  autocomplete?: boolean;
+};
+
+/** Slash command registered by a bot. guildId null = global (all servers). */
+export type AppCommand = {
+  id: string;
+  botId: string;
+  guildId: string | null;
+  name: string;
+  description: string;
+  options: AppCommandOption[];
+  createdAt: string;
+};
+
+export type AppCommandView = AppCommand & { botName: string };
+
 export type TypingEntry = {
   channelId: string;
   userId: string;
@@ -454,6 +480,7 @@ export type Store = {
   notifications: Notification[];
   settings: Record<string, UserSettings>;
   commands: SlashCommand[];
+  appCommands: AppCommand[];
   accounts: Account[];
   sessions: Session[];
   automod: Record<string, AutoModConfig>;
@@ -487,6 +514,7 @@ export type Bootstrap = {
   notifications: Notification[];
   settings: UserSettings;
   commands: SlashCommand[];
+  appCommands: AppCommandView[];
   automod: Record<string, AutoModConfig>;
   timeouts: Timeout[];
   events: ScheduledEvent[];

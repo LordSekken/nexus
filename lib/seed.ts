@@ -418,6 +418,7 @@ export function seed(): Store {
     timeouts: [],
     reports: [],
     interactions: [],
+    appCommands: [],
     pushSubscriptions: [],
     screeningAccepted: {},
     events: [

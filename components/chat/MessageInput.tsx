@@ -83,11 +83,56 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
     [boot.commands, guildId],
   );
 
+  const appCommands = useMemo(
+    () => (boot.appCommands ?? []).filter((c) => c.guildId === null || c.guildId === guildId),
+    [boot.appCommands, guildId],
+  );
+
   const trimmed = text.trim();
   const cmdMatch = /^\/([a-zA-Z0-9_-]*)$/.exec(trimmed);
   const commandMatches = cmdMatch
-    ? commands.filter((c) => c.name.startsWith(cmdMatch[1].toLowerCase())).slice(0, 8)
+    ? [
+        ...commands
+          .filter((c) => c.name.startsWith(cmdMatch[1].toLowerCase()))
+          .map((c) => ({ key: `c-${c.id}`, name: c.name, description: c.description || "Custom command", badge: "", hint: "" })),
+        ...appCommands
+          .filter((c) => c.name.startsWith(cmdMatch[1].toLowerCase()))
+          .map((c) => ({
+            key: `a-${c.id}`,
+            name: c.name,
+            description: c.description || "Bot command",
+            badge: c.botName,
+            hint: c.options.map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" "),
+          })),
+      ].slice(0, 8)
     : [];
+
+  // Argument autocomplete for bot commands with a choice list: "/pick theme sp" -> "sports".
+  const argMatch = /^\/([a-zA-Z0-9_-]+)\s+(.*)$/.exec(trimmed);
+  let argCommandName = "";
+  let argChoiceFor = "";
+  let argSuggestions: string[] = [];
+  let argDone = "";
+  if (argMatch && !trimmed.endsWith(" ")) {
+    const app = appCommands.find((c) => c.name === argMatch[1].toLowerCase());
+    if (app) {
+      const parts = argMatch[2].split(" ").filter((p, i, all) => !(p === "" && i < all.length - 1));
+      const idx = parts.length - 1;
+      const partial = (parts[idx] ?? "").replace(/^["']/, "").toLowerCase();
+      const opt = app.options[idx];
+      if (opt?.choices?.length) {
+        argCommandName = app.name;
+        argChoiceFor = opt.name;
+        argDone = `/${app.name} ${parts.slice(0, idx).join(" ")}`.trimEnd() + " ";
+        argSuggestions = opt.choices.filter((v) => v.toLowerCase().includes(partial)).slice(0, 6);
+      }
+    }
+  }
+
+  function applyArgSuggestion(value: string) {
+    setText(`${argDone}${/\s/.test(value) ? `"${value}"` : value} `);
+    areaRef.current?.focus();
+  }
 
   const mentionQuery = /(?:^|\s)@([a-zA-Z0-9_]*)$/.exec(text);
   const mentionMatches = mentionQuery
@@ -232,6 +277,23 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
     if (!ready.length && trimmed.startsWith("/")) {
       const [rawCmd, ...rest] = trimmed.split(" ");
       const name = rawCmd.slice(1).toLowerCase();
+      const appCmd = appCommands.find((c) => c.name === name);
+      if (appCmd) {
+        const res = await fetch("/api/app-commands/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channelId, name, args: rest.join(" ") }),
+        });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setError(data.error ?? "Command failed");
+          return;
+        }
+        setText("");
+        setAttachments([]);
+        onCancelReply?.();
+        return;
+      }
       const cmd = commands.find((c) => c.name === name);
       if (!cmd) {
         setError(`Unknown command: /${name}`);
@@ -308,6 +370,27 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (argSuggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setHighlight((h) => (h + 1) % argSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setHighlight((h) => (h - 1 + argSuggestions.length) % argSuggestions.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        applyArgSuggestion(argSuggestions[highlight % argSuggestions.length]);
+        return;
+      }
+      if (e.key === "Escape") {
+        setText("");
+        return;
+      }
+    }
     if (commandMatches.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -413,16 +496,50 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
           </p>
           {commandMatches.map((c, i) => (
             <button
-              key={c.id}
+              key={c.key}
               type="button"
               role="option"
               aria-selected={i === highlight}
+              data-testid={`command-option-${c.name}`}
               onMouseEnter={() => setHighlight(i)}
               onClick={() => applyCommand(c.name)}
               className={`flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm ${i === highlight ? "bg-selected" : ""}`}
             >
               <span className="font-medium text-accent">/{c.name}</span>
-              <span className="truncate text-xs text-muted">{c.description || "Custom command"}</span>
+              {c.hint && <span className="shrink-0 text-[11px] text-muted">{c.hint}</span>}
+              <span className="truncate text-xs text-muted">{c.description}</span>
+              {c.badge && (
+                <span className="ml-auto shrink-0 rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
+                  {c.badge}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {argSuggestions.length > 0 && (
+        <div
+          className="mb-1 overflow-hidden rounded-lg border border-[var(--c-divider)] surface-float shadow-xl animate-pop"
+          role="listbox"
+          aria-label="Command arguments"
+          data-testid="command-arg-suggestions"
+        >
+          <p className="border-b border-[var(--c-divider)] px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            /{argCommandName} · {argChoiceFor}
+          </p>
+          {argSuggestions.map((v, i) => (
+            <button
+              key={v}
+              type="button"
+              role="option"
+              aria-selected={i === highlight}
+              data-testid={`arg-choice-${v}`}
+              onMouseEnter={() => setHighlight(i)}
+              onClick={() => applyArgSuggestion(v)}
+              className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ${i === highlight ? "bg-selected" : ""}`}
+            >
+              <span className="font-medium text-accent">{v}</span>
             </button>
           ))}
         </div>

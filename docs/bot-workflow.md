@@ -352,3 +352,73 @@ text back and the bot replies).
 The same flow is covered by `tests/batch11.test.ts` (buttons, select values, modal push,
 modal submit, reply and update callbacks, and the 401/403/404 cases).
 
+## 8. Bot slash commands (app commands, batch 14)
+
+A bot can register slash commands. Members see them in the composer: type `/` and the picker
+lists custom commands and bot commands (with the bot name as a badge and the arguments after
+the name, for example `/echo <text>`). Type `/echo hello world` and press Enter to run it.
+
+### 8.1 Register a command (bot token)
+
+`POST /api/app-commands` with `Authorization: Bearer <bot token>`:
+
+```json
+{
+  "name": "poll",
+  "description": "Start a quick poll",
+  "guildId": "g-nexus",
+  "options": [
+    { "name": "theme", "description": "Poll topic", "type": "string", "required": true,
+      "choices": ["sports", "music", "space"] },
+    { "name": "count", "description": "How many options", "type": "integer", "required": false }
+  ]
+}
+```
+
+- `name`: 1-32 lowercase letters, digits, `-` or `_`. `description`: 1-100 characters.
+- `guildId`: optional. Without it the command is global (every server).
+- `options`: 0-10 items. `type` is `string`, `integer`, `number` or `boolean`.
+  `choices` (up to 25 strings) gives a fixed autocomplete list for that option.
+- Registering the same `name` again (same bot, same server) replaces the command.
+- `GET /api/app-commands?guildId=g-nexus` lists commands for a server.
+- `DELETE /api/app-commands?name=poll&guildId=g-nexus` removes it.
+
+### 8.2 Run a command (member)
+
+The app calls `POST /api/app-commands/run { "channelId": "general", "name": "poll", "args": "sports 4" }`.
+Arguments are split on spaces; use quotes for values with spaces (`"space" 4`). The server checks
+required options, types and choices, then creates a **command interaction** and sends the bot an
+`interaction.create` event on the event stream:
+
+```
+data: {"type":"interaction.create","channelId":"general","guildId":"g-nexus","data":{
+  "id":"int-7","type":"command","custom_id":"command:poll","command_name":"poll",
+  "options":{"theme":"sports","count":"4"},"channel_id":"general","guild_id":"g-nexus",
+  "user_id":"me","created_at":"..."}}
+```
+
+Note: `options` values are strings (for `integer`/`number` use `Number(it.options.count)`).
+
+### 8.3 Answer a command interaction
+
+The same callback as buttons: `POST /api/interactions/<id>/callback` with the bot token.
+
+```json
+{ "type": "reply", "text": "Poll: sports — pick 4 options" }
+```
+
+- `reply` is the normal answer for commands: the bot posts a message in the channel.
+- `update` is refused for command interactions (there is no message to edit yet).
+- Another bot or a member gets `403` / `401`.
+- `modal` works too: the dialog goes to the member who ran the command, and the modal submit
+  arrives as `modal_submit` on the same interaction.
+
+### 8.4 Autocomplete
+
+`GET /api/app-commands/autocomplete?name=poll&option=theme&query=sp&guildId=g-nexus` returns
+`{ "choices": ["sports", "space"] }` (case-insensitive substring match on the option's
+`choices`). The composer shows matching choices while the member types that argument; Tab or
+Enter fills it in.
+
+The example bot registers `/echo <text>` and `/roll [sides]` when it starts; see
+`tools/example-bot.mjs`. Tests: `tests/app-commands.test.ts`.
