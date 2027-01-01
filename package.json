@@ -7,7 +7,10 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:phone": "node tests/phone.mjs"
+    "test:phone": "node tests/phone.mjs",
+    "check": "node tools/check.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:load": "node tests/load.mjs"
   },
   "dependencies": {
     "next": "^15.1.0",

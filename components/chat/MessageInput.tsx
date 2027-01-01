@@ -375,7 +375,7 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
             >
               {a.type.startsWith("image/") && a.url ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={a.thumbUrl || a.url} alt={a.name} className="h-8 w-8 rounded object-cover" />
+                <img src={a.thumbUrl || a.url} alt={a.name} loading="lazy" decoding="async" className="h-8 w-8 rounded object-cover" />
               ) : (
                 <Paperclip size={14} />
               )}

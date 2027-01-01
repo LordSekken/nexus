@@ -321,7 +321,7 @@ export default function MessageItem({
               e.type === "image" && e.image ? (
                 <a key={i} href={e.url} target="_blank" rel="noreferrer" className="block max-w-md overflow-hidden rounded">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={e.image} alt={e.title ?? "embed"} className="max-h-72 rounded object-contain" />
+                  <img src={e.image} alt={e.title ?? "embed"} loading="lazy" decoding="async" className="max-h-72 rounded object-contain" />
                 </a>
               ) : e.type === "image" ? (
                 <div key={i} className="max-w-md rounded border-l-4 border-[var(--c-accent)] bg-[var(--c-side)] p-2 text-sm">

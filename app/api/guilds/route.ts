@@ -18,6 +18,7 @@ export async function POST(req: NextRequest) {
       ownerId: actor,
       icon: typeof data.icon === "string" ? data.icon : undefined,
       color: typeof data.color === "string" ? data.color : undefined,
+      template: typeof data.template === "string" ? data.template : undefined,
     });
     return json({ guild, store: undefined, channels: getStore().channels.filter((c) => c.guildId === guild.id) }, 201);
   } catch (e) {

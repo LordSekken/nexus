@@ -161,8 +161,8 @@ async function main() {
   const uploadedOk = await p
     .waitForFunction(
       () => {
-        const img = document.querySelector('[data-testid="chat-area"] img[src^="/api/files/"]');
-        return !!img && img.complete && img.naturalWidth > 0;
+        const imgs = Array.from(document.querySelectorAll('[data-testid="chat-area"] img[src^="/api/files/"]'));
+        return imgs.some((img) => img.complete && img.naturalWidth > 0);
       },
       null,
       { timeout: 15000 },

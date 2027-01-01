@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import type { DragEvent } from "react";
 import {
   AtSign,
   Bell,
@@ -33,6 +34,8 @@ type Props = {
 export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobile }: Props) {
   const { boot, selectGuild, openModal, openSettings, openMenu, openProfile, saveSettings, toast, voice } = useApp();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [dragChannel, setDragChannel] = useState<string | null>(null);
+  const { refresh } = useApp();
   const muted = voice.muted;
   const deafened = voice.deafened;
   const me = boot.members.find((m) => m.id === boot.me);
@@ -52,14 +55,54 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
     return <Hash size={18} className="shrink-0 text-muted" />;
   };
 
-  const channelRow = (c: Channel, indent = false) => {
+  const dropChannelOn = async (target: Channel, categoryId: string | null, siblings: Channel[]) => {
+    if (!dragChannel || dragChannel === target.id || !guildId) return;
+    const ids = siblings.map((s) => s.id);
+    const from = ids.indexOf(dragChannel);
+    const to = ids.indexOf(target.id);
+    setDragChannel(null);
+    if (from < 0 || to < 0) return;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    const res = await fetch("`/api/guilds/${guildId}/channel-order`", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ categoryId, ids }),
+    });
+    if (!res.ok) toast("You need Manage Channels to reorder channels");
+    await refresh();
+  };
+
+  const dragProps = (c: Channel, categoryId: string | null, siblings: Channel[]) => {
+    const canManage = c.guildId ? canGuild("MANAGE_CHANNELS") : false;
+    if (!canManage || c.type === "thread") return {};
+    return {
+      draggable: true,
+      onDragStart: (e: DragEvent<HTMLButtonElement>) => {
+        setDragChannel(c.id);
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", c.id);
+      },
+      onDragEnd: () => setDragChannel(null),
+      onDragOver: (e: DragEvent<HTMLButtonElement>) => {
+        if (dragChannel) e.preventDefault();
+      },
+      onDrop: (e: DragEvent<HTMLButtonElement>) => {
+        e.preventDefault();
+        void dropChannelOn(c, categoryId, siblings);
+      },
+    };
+  };
+
+  const channelRow = (c: Channel, indent = false, categoryId: string | null = null, siblings: Channel[] = []) => {
     const active = c.id === activeChannelId;
     const unread = boot.unreadByChannel[c.id] ?? 0;
+    const mentions = boot.mentionsByChannel?.[c.id] ?? 0;
     const inVoice = c.type === "voice" ? voice.rooms[c.id] ?? [] : [];
     return (
       <Fragment key={c.id}>
         <button
           type="button"
+          {...dragProps(c, categoryId, siblings)}
           onClick={() => onSelectChannel(c.id)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -80,8 +123,13 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
             </span>
           )}
           {unread > 0 && !active && (
-            <span className="rounded-full bg-[var(--c-dnd)] px-1.5 text-[11px] font-semibold leading-5 text-white tabular-nums">
-              {unread > 99 ? "99+" : unread}
+            <span
+              title={mentions > 0 ? `${mentions} mention${mentions === 1 ? "" : "s"}` : `${unread} unread`}
+              className={`rounded-full px-1.5 text-[11px] font-semibold leading-5 text-white tabular-nums ${
+                mentions > 0 ? "bg-[var(--c-dnd)]" : "bg-[#80848e]"
+              }`}
+            >
+              {mentions > 0 ? (mentions > 99 ? "99+" : mentions) : unread > 99 ? "99+" : unread}
             </span>
           )}
           <span
@@ -305,7 +353,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
           <>
             {uncategorized.map((c) => (
               <div key={c.id}>
-                {channelRow(c)}
+                {channelRow(c, false, null, uncategorized)}
                 {boot.channels
                   .filter((t) => t.type === "thread" && t.parentId === c.id && canSee(t))
                   .map((t) => channelRow(t, true))}
@@ -353,7 +401,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
                   {open &&
                     channels.map((c) => (
                       <div key={c.id}>
-                        {channelRow(c)}
+                        {channelRow(c, false, cat.id, channels)}
                         {boot.channels
                           .filter((t) => t.type === "thread" && t.parentId === c.id && canSee(t))
                           .map((t) => channelRow(t, true))}
@@ -362,6 +410,49 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
                 </div>
               );
             })}
+            {(() => {
+              const upcoming = (boot.events ?? [])
+                .filter((ev) => ev.guildId === guild.id && new Date(ev.startsAt).getTime() > Date.now() - 3600_000)
+                .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+                .slice(0, 3);
+              return (
+                <div className="mt-4 border-t border-[var(--c-divider)] pt-2" data-testid="sidebar-events">
+                  <p className="px-2 pb-1 text-[12px] font-semibold uppercase tracking-wide text-muted">Events</p>
+                  {upcoming.length === 0 && <p className="px-2 text-xs text-muted">No upcoming events.</p>}
+                  {upcoming.map((ev) => {
+                    const on = ev.interested.includes(boot.me);
+                    return (
+                      <div key={ev.id} className="flex items-start gap-1.5 rounded px-2 py-1 text-[13px] hover-row">
+                        <span className="mt-0.5 text-[var(--c-online)]" aria-hidden>●</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-primary">{ev.title}</p>
+                          <p className="truncate text-[11px] text-muted">
+                            {new Date(ev.startsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}
+                            {ev.channelId ? ` · ${boot.channels.find((c) => c.id === ev.channelId)?.name ?? ""}` : ""}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`event-rsvp-${ev.id}`}
+                          aria-pressed={on}
+                          title={on ? "Interested — click to remove" : "Mark as interested"}
+                          onClick={async () => {
+                            const res = await fetch(`/api/scheduled-events/${ev.id}`, { method: "POST" });
+                            if (!res.ok) toast("Could not update interest");
+                            await refresh();
+                          }}
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                            on ? "bg-[var(--c-online)] text-white" : "bg-input text-muted hover:text-primary"
+                          }`}
+                        >
+                          {on ? "Going" : "Interested"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </>
         )}
       </nav>

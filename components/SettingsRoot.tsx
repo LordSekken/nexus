@@ -33,6 +33,7 @@ const GUILD_SECTIONS: Array<[string, string]> = [
   ["stickers", "Stickers"],
   ["invites", "Invites"],
   ["moderation", "Moderation"],
+  ["events", "Events"],
   ["audit-log", "Audit Log"],
   ["integrations", "Integrations"],
   ["members", "Members"],
@@ -638,7 +639,7 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
     setAudit(null);
     setBans(null);
     setInvites(null);
-    if (screen.section === "audit-log") {
+  if (screen.section === "audit-log") {
       fetch(`/api/guilds/${guildId}/audit-log`)
         .then((r) => r.json())
         .then((d: { entries?: AuditEntry[]; error?: string }) => {
@@ -1014,6 +1015,15 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
         </Card>
         <AutoModCard guildId={guildId} />
         <TimeoutsCard guildId={guildId} />
+      </div>
+    );
+  }
+
+  if (screen.section === "events") {
+    return (
+      <div>
+        <PageTitle title="Events" desc="Schedule voice or text events for the server." />
+        <EventsCard guildId={guildId} />
       </div>
     );
   }
@@ -2330,5 +2340,121 @@ function TimeoutsCard({ guildId }: { guildId: string }) {
         ))}
       </div>
     </Card>
+  );
+}
+
+function EventsCard({ guildId }: { guildId: string }) {
+  const { boot, refresh, toast, canGuild } = useApp();
+  const canEdit = canGuild(guildId, "MANAGE_GUILD");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [channelId, setChannelId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const events = (boot.events ?? []).filter((ev) => ev.guildId === guildId).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const channels = boot.channels.filter((c) => c.guildId === guildId && (c.type === "voice" || c.type === "text" || c.type === "announcement"));
+  const create = async () => {
+    if (!title.trim() || !startsAt) {
+      toast("Add an event title and start time");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/scheduled-events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guildId,
+          title: title.trim(),
+          description: description.trim(),
+          startsAt: new Date(startsAt).toISOString(),
+          channelId: channelId || null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        toast("Event created");
+        setTitle("");
+        setDescription("");
+        setStartsAt("");
+        setChannelId("");
+        await refresh();
+      } else toast(data.error ?? "Could not create the event");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Card title="Upcoming and past events">
+        {events.length === 0 && <p className="text-sm text-muted">No events yet.</p>}
+        {events.map((ev) => {
+          const on = ev.interested.includes(boot.me);
+          return (
+            <div key={ev.id} className="flex flex-wrap items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0" data-testid={`event-row-${ev.id}`}>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-primary">{ev.title}</p>
+                <p className="text-xs text-muted">
+                  {new Date(ev.startsAt).toLocaleString()}
+                  {ev.channelId ? ` · ${boot.channels.find((c) => c.id === ev.channelId)?.name ?? ""}` : ""} · {ev.interested.length} interested
+                </p>
+                {ev.description && <p className="text-xs text-muted">{ev.description}</p>}
+              </div>
+              <button
+                type="button"
+                className={on ? btnCls : btnAlt}
+                onClick={async () => {
+                  const res = await fetch(`/api/scheduled-events/${ev.id}`, { method: "POST" });
+                  if (!res.ok) toast("Could not update interest");
+                  await refresh();
+                }}
+              >
+                {on ? "Going" : "Interested"}
+              </button>
+              {(ev.createdBy === boot.me || canEdit) && (
+                <button
+                  type="button"
+                  className={btnDanger}
+                  onClick={async () => {
+                    const res = await fetch(`/api/scheduled-events/${ev.id}`, { method: "DELETE" });
+                    if (!res.ok) toast("Could not delete the event");
+                    await refresh();
+                  }}
+                >
+                  Delete
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </Card>
+      <Card title="New event">
+        {!canEdit && <p className="mb-2 text-xs text-muted">You need Manage Server to create events. You can still mark interest.</p>}
+        <Field label="Title">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={!canEdit} data-testid="event-title" className={inputCls} placeholder="Game night" />
+        </Field>
+        <Field label="Description">
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} disabled={!canEdit} rows={2} className={inputCls} placeholder="What is happening?" />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Starts at">
+            <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} disabled={!canEdit} data-testid="event-start" className={inputCls} />
+          </Field>
+          <Field label="Channel (optional)">
+            <select value={channelId} onChange={(e) => setChannelId(e.target.value)} disabled={!canEdit} className={inputCls}>
+              <option value="">No channel</option>
+              {channels.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.type === "voice" ? "🔊" : "#"} {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <button type="button" onClick={() => void create()} disabled={!canEdit || busy} data-testid="event-create" className={btnCls}>
+          {busy ? "Creating…" : "Create event"}
+        </button>
+      </Card>
+    </>
   );
 }

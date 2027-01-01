@@ -409,6 +409,19 @@ export function seed(): Store {
     sessions: [],
     automod,
     timeouts: [],
+    events: [
+      {
+        id: "ev-1",
+        guildId: "g-nexus",
+        channelId: "voice-lounge",
+        title: "Friday Night Voice Hangout",
+        description: "Drop in, chat and share screens. Bring snacks.",
+        startsAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+        endsAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000 + 2 * 60 * 60 * 1000).toISOString(),
+        createdBy: "me",
+        interested: ["me", "kai"],
+      },
+    ],
     nextId: 100,
   };
 }

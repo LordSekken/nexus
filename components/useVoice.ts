@@ -28,6 +28,9 @@ export type VoiceApi = {
   localStream: MediaStream | null;
   localScreen: MediaStream | null;
   canShareScreen: boolean;
+  /** Per-person output volume in percent (0-100, default 100). */
+  volumes: Record<string, number>;
+  setVolume: (userId: string, volume: number) => void;
   join: (channelId: string) => Promise<void>;
   leave: () => Promise<void>;
   toggleMute: () => void;
@@ -69,6 +72,8 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
   const [streams, setStreams] = useState<Record<string, MediaStream>>({});
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [localScreen, setLocalScreen] = useState<MediaStream | null>(null);
+  const [volumes, setVolumes] = useState<Record<string, number>>({});
+  const volumesRef = useRef<Record<string, number>>({});
 
   const meRef = useRef(meId);
   meRef.current = meId;
@@ -151,7 +156,10 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
       const audio = document.createElement("audio");
       audio.autoplay = true;
       audio.muted = deafenedRef.current;
-      audio.volume = Math.max(0, Math.min(1, (voiceRef.current.outputVolume ?? 100) / 100));
+      audio.volume = Math.max(
+        0,
+        Math.min(1, ((voiceRef.current.outputVolume ?? 100) / 100) * ((volumesRef.current[userId] ?? 100) / 100)),
+      );
       audio.setAttribute("data-voice-peer", userId);
       audio.srcObject = stream;
       audio.style.display = "none";
@@ -409,6 +417,16 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
     postState({ deafened: next });
   }, [applyTrack, postState]);
 
+  const setVolume = useCallback((userId: string, volume: number) => {
+    const v = Math.max(0, Math.min(100, Math.round(volume)));
+    volumesRef.current = { ...volumesRef.current, [userId]: v };
+    setVolumes(volumesRef.current);
+    const peer = peersRef.current.get(userId);
+    if (peer?.audio) {
+      peer.audio.volume = Math.max(0, Math.min(1, ((voiceRef.current.outputVolume ?? 100) / 100) * (v / 100)));
+    }
+  }, []);
+
   const setPttHeld = useCallback(
     (held: boolean) => {
       if (pttHeldRef.current === held) return;
@@ -524,6 +542,8 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
     localStream,
     localScreen,
     canShareScreen,
+    volumes,
+    setVolume,
     join,
     leave,
     toggleMute,

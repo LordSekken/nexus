@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AtSign, Hash, Pin } from "@/components/icons";
 import { useApp } from "@/components/AppContext";
 import Markdown from "@/components/Markdown";
@@ -9,6 +9,9 @@ import MessageInput from "./MessageInput";
 import VoiceRoom from "@/components/VoiceRoom";
 import { dayKey, dayLabel } from "@/lib/client";
 import type { Channel, Member, MessageView } from "@/lib/types";
+
+/** Above this many messages the list is virtualised (only the visible window is in the DOM). */
+const VIRTUAL_THRESHOLD = 120;
 
 type Props = {
   channel: Channel;
@@ -25,6 +28,19 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
   const [threadMap, setThreadMap] = useState<Record<string, string>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  // --- virtual list state: measured row heights + scroll viewport ---
+  const rowHeights = useRef<Map<string, number>>(new Map());
+  const scrollRaf = useRef<number | null>(null);
+  const [scrollPos, setScrollPos] = useState({ top: 0, height: 0 });
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setScrollPos((p) => ({ ...p, height: el.clientHeight })));
+    ro.observe(el);
+    setScrollPos((p) => ({ ...p, height: el.clientHeight }));
+    return () => ro.disconnect();
+  }, [channel.id]);
 
   const load = useCallback(async () => {
     try {
@@ -99,14 +115,80 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
 
   useEffect(() => {
     if (focusMessageId && messages) {
-      const el = document.getElementById(`msg-${focusMessageId}`);
-      if (el) {
-        el.scrollIntoView({ block: "center" });
-        el.classList.add("bg-selected");
-        setTimeout(() => el.classList.remove("bg-selected"), 1800);
+      const highlight = () => {
+        const el = document.getElementById(`msg-${focusMessageId}`);
+        if (el) {
+          el.scrollIntoView({ block: "center" });
+          el.classList.add("bg-selected");
+          setTimeout(() => el.classList.remove("bg-selected"), 1800);
+        }
+      };
+      if (messages.length > VIRTUAL_THRESHOLD) {
+        // Jump roughly to the row first; the virtual window then renders it.
+        const idx = messages.findIndex((m) => m.id === focusMessageId);
+        const sc = scrollRef.current;
+        if (idx >= 0 && sc) {
+          sc.scrollTop = Math.max(0, idx * 70 - 200);
+          setScrollPos((p) => ({ ...p, top: sc.scrollTop }));
+        }
+        const t = setTimeout(highlight, 90);
+        return () => clearTimeout(t);
       }
+      highlight();
     }
   }, [focusMessageId, messages]);
+
+  // Measure rows that are in the DOM so the virtual list learns real heights.
+  const virtual = (messages?.length ?? 0) > VIRTUAL_THRESHOLD;
+  useLayoutEffect(() => {
+    const sc = scrollRef.current;
+    if (!virtual || !sc) return;
+    sc.querySelectorAll<HTMLElement>("[data-mid]").forEach((el) => {
+      const id = el.dataset.mid;
+      if (!id) return;
+      const h = el.offsetHeight;
+      if (h > 0 && rowHeights.current.get(id) !== h) rowHeights.current.set(id, h);
+    });
+  });
+
+  // Work out the visible slice and the spacer heights above and below it.
+  let visStart = 0;
+  let visEnd = messages?.length ?? 0;
+  let topPad = 0;
+  let bottomPad = 0;
+  if (virtual && messages) {
+    const headH = embedded ? 0 : 170;
+    const est = (i: number) => {
+      const m = messages[i];
+      const prev = messages[i - 1];
+      const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
+      const compact =
+        !!prev &&
+        !newDay &&
+        prev.authorId === m.authorId &&
+        !m.replyToId &&
+        new Date(m.ts).getTime() - new Date(prev.ts).getTime() < 5 * 60_000 &&
+        m.kind !== "action" &&
+        prev.kind !== "action";
+      return (newDay ? 40 : 0) + (rowHeights.current.get(m.id) ?? (compact ? 34 : 78));
+    };
+    const startY = scrollPos.top - headH;
+    const endY = startY + Math.max(scrollPos.height, 600);
+    const OVER = 600;
+    visStart = messages.length;
+    visEnd = 0;
+    let y = 0;
+    for (let i = 0; i < messages.length; i++) {
+      const h = est(i);
+      if (y + h >= startY - OVER && visStart === messages.length) visStart = i;
+      if (y <= endY + OVER) visEnd = i + 1;
+      y += h;
+    }
+    if (visStart > visEnd) visStart = Math.max(0, visEnd - 1);
+    visStart = Math.max(0, Math.min(visStart, messages.length - 1));
+    for (let i = 0; i < visStart; i++) topPad += est(i);
+    for (let i = visEnd; i < messages.length; i++) bottomPad += est(i);
+  }
 
   // Mark read when new messages arrive while viewing
   const lastCount = useRef(0);
@@ -245,7 +327,22 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
   );
 
   if (channel.type === "voice" && !embedded) {
-    return <VoiceRoom channel={channel} />;
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="voice-view">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <VoiceRoom channel={channel} />
+        </div>
+        <div
+          className="flex h-[36%] min-h-[170px] shrink-0 flex-col border-t border-[var(--c-divider)] surface-chat"
+          data-testid="voice-text-chat"
+        >
+          <p className="border-b border-[var(--c-divider)] px-4 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            #{channel.name} text chat
+          </p>
+          <ChatArea channel={channel} embedded />
+        </div>
+      </div>
+    );
   }
 
   const isDM = channel.guildId === null;
@@ -265,7 +362,16 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
         onScroll={(e) => {
           const el = e.currentTarget;
           nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          if (messages && messages.length > VIRTUAL_THRESHOLD) {
+            const top = el.scrollTop;
+            if (scrollRaf.current !== null) return;
+            scrollRaf.current = requestAnimationFrame(() => {
+              scrollRaf.current = null;
+              setScrollPos((p) => (p.top === top ? p : { ...p, top }));
+            });
+          }
         }}
+        data-testid="message-scroll"
         className="flex-1 overflow-y-auto py-2 scroll-thin"
       >
         {messages === null && (
@@ -313,7 +419,9 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
           </div>
         )}
 
-        {messages?.map((m, i) => {
+        {virtual && topPad > 0 && <div style={{ height: topPad }} aria-hidden data-testid="virtual-pad-top" />}
+        {messages?.slice(virtual ? visStart : 0, virtual ? visEnd : undefined).map((m, sliceIdx) => {
+          const i = virtual ? visStart + sliceIdx : sliceIdx;
           const prev = messages[i - 1];
           const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
           const compact =
@@ -327,7 +435,7 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
           const author = authorOf(m.authorId);
           const replyToMsg = m.replyToId ? messages.find((x) => x.id === m.replyToId) ?? null : null;
           return (
-            <div key={m.id}>
+            <div key={m.id} data-mid={m.id}>
               {newDay && (
                 <div className="my-4 flex items-center gap-2 px-4" role="separator">
                   <span className="h-px flex-1 bg-[var(--c-divider)]" />
@@ -359,6 +467,8 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
             </div>
           );
         })}
+
+        {virtual && bottomPad > 0 && <div style={{ height: bottomPad }} aria-hidden data-testid="virtual-pad-bottom" />}
 
         {threadsInChannel.length > 0 && !embedded && (
           <div className="mx-4 my-4 flex flex-wrap gap-2">

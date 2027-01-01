@@ -18,6 +18,7 @@ import type {
   Message,
   MessageView,
   Notification,
+  ScheduledEvent,
   Timeout,
   PermissionOverwrite,
   Presence,
@@ -119,6 +120,7 @@ function migrateAuth(s: Store): void {
   if (!Array.isArray(s.sessions)) s.sessions = [];
   if (!s.automod || typeof s.automod !== "object") s.automod = {};
   if (!Array.isArray(s.timeouts)) s.timeouts = [];
+  if (!Array.isArray(s.events)) s.events = [];
   for (const guild of s.guilds) {
     if (!s.automod[guild.id]) s.automod[guild.id] = defaultAutoMod();
   }
@@ -464,6 +466,27 @@ export function requireGuildPerm(s: Store, guildId: string, memberId: string, pe
   return guild;
 }
 
+/** Unread messages per channel that mention the viewer (direct @mention or @everyone/@here). */
+export function getMentionMap(s: Store, memberId: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const states = s.readStates[memberId] ?? {};
+  for (const ch of s.channels) {
+    if (!canAccessChannel(s, memberId, ch.id)) continue;
+    const state = states[ch.id];
+    const last = state?.lastReadTs ?? "1970-01-01T00:00:00.000Z";
+    let count = 0;
+    for (const m of s.messages) {
+      if (m.channelId !== ch.id) continue;
+      if (m.authorId === memberId) continue;
+      if (m.ts <= last) continue;
+      const mentioned = ch.guildId === null || m.mentions.includes(memberId) || m.mentions.includes("everyone");
+      if (mentioned) count++;
+    }
+    out[ch.id] = count;
+  }
+  return out;
+}
+
 export function getUnreadMap(s: Store, memberId: string): Record<string, number> {
   const out: Record<string, number> = {};
   const states = s.readStates[memberId] ?? {};
@@ -531,6 +554,8 @@ export function getBootstrap(viewerId = ME) {
     automod: s.automod ?? {},
     timeouts: (s.timeouts ?? []).filter((t) => t.until > new Date().toISOString()),
     unreadByChannel: getUnreadMap(s, userId),
+    mentionsByChannel: getMentionMap(s, userId),
+    events: s.events ?? [],
     myGuildIds: s.guilds.filter((g0) => isGuildMember(s, g0.id, userId)).map((g0) => g0.id),
     guildPermissions,
     channelPermissions,
@@ -570,7 +595,7 @@ export function addMessage(input: AddMessageInput): Message {
   const s = getStore();
   const ch = requireChannel(s, input.channelId);
   if (!input.trusted) {
-    if (ch.type === "voice") throw new ApiError(400, "Cannot send messages to a voice channel");
+    // Voice channels also have a text chat (shown under the call panel).
     requireChannelPerm(s, input.channelId, input.authorId, "SEND_MESSAGES");
   }
   const text = (input.text ?? "").trim().slice(0, 4000);
@@ -815,7 +840,26 @@ export function listGuildsFor(memberId = ME): Guild[] {
   return s.guilds.filter((guild) => isGuildMember(s, guild.id, memberId));
 }
 
-export function createGuild(input: { name: string; ownerId?: string; icon?: string; color?: string }): Guild {
+const GUILD_TEMPLATES: Record<string, Array<{ category: string; channels: Array<{ name: string; type: ChannelType; topic?: string }> }>> = {
+  gaming: [
+    { category: "Text Channels", channels: [{ name: "general", type: "text", topic: "Welcome to the server" }, { name: "clips", type: "text", topic: "Share your best moments" }, { name: "find-a-game", type: "text", topic: "Find people to play with" }] },
+    { category: "Voice Channels", channels: [{ name: "Lounge", type: "voice" }, { name: "Game Night", type: "voice" }] },
+  ],
+  friends: [
+    { category: "Text Channels", channels: [{ name: "general", type: "text", topic: "Welcome to the server" }, { name: "off-topic", type: "text" }, { name: "plans", type: "text" }] },
+    { category: "Voice Channels", channels: [{ name: "Lounge", type: "voice" }] },
+  ],
+  study: [
+    { category: "Text Channels", channels: [{ name: "general", type: "text", topic: "Welcome to the server" }, { name: "resources", type: "text" }, { name: "questions", type: "text" }] },
+    { category: "Voice Channels", channels: [{ name: "Study Room", type: "voice" }] },
+  ],
+  community: [
+    { category: "Text Channels", channels: [{ name: "general", type: "text", topic: "Welcome to the server" }, { name: "announcements", type: "announcement", topic: "Server news" }, { name: "introductions", type: "text" }] },
+    { category: "Voice Channels", channels: [{ name: "Lounge", type: "voice" }, { name: "Community Call", type: "voice" }] },
+  ],
+};
+
+export function createGuild(input: { name: string; ownerId?: string; icon?: string; color?: string; template?: string }): Guild {
   const s = getStore();
   const ownerId = input.ownerId ?? ME;
   const name = (input.name ?? "").trim().slice(0, 60);
@@ -867,7 +911,31 @@ export function createGuild(input: { name: string; ownerId?: string; icon?: stri
     unread: 0,
   };
   s.channels.push(ch);
-  addAudit(s, id, ownerId, "GUILD_CREATE", name);
+  const template = GUILD_TEMPLATES[input.template ?? ""];
+  if (template) {
+    // Replace the default single category with the template layout.
+    s.categories = s.categories.filter((c0) => c0.guildId !== id);
+    s.channels = s.channels.filter((c0) => c0.guildId !== id);
+    let catPos = 0;
+    for (const group of template) {
+      const tcat: Category = { id: nextId(s, "cat"), guildId: id, name: group.category, position: catPos++ };
+      s.categories.push(tcat);
+      let chPos = 0;
+      for (const c of group.channels) {
+        s.channels.push({
+          id: nextId(s, "c"),
+          guildId: id,
+          name: c.name,
+          topic: c.topic ?? "",
+          type: c.type,
+          categoryId: tcat.id,
+          position: chPos++,
+          unread: 0,
+        });
+      }
+    }
+  }
+  addAudit(s, id, ownerId, "GUILD_CREATE", name, input.template ? `template: ${input.template}` : undefined);
   persist(s);
   publish({ type: "guild.update", guildId: id });
   return guild;
@@ -1937,6 +2005,103 @@ export function updateSettings(userId: string, patch: Partial<UserSettings>): Us
     if (m) publish({ type: "presence", data: { member: m } });
   }
   return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Channel order + Scheduled events                                    */
+/* ------------------------------------------------------------------ */
+
+export function reorderChannels(guildId: string, categoryId: string | null, ids: string[], actorId = ME): Channel[] {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_CHANNELS");
+  if (!Array.isArray(ids) || ids.length === 0) throw new ApiError(400, "ids required");
+  const targets = ids.map((id) => {
+    const ch = s.channels.find((c) => c.id === id);
+    if (!ch || ch.guildId !== guildId || (ch.categoryId ?? null) !== (categoryId ?? null)) {
+      throw new ApiError(400, "Channel does not belong to that category");
+    }
+    return ch;
+  });
+  if (new Set(ids).size !== ids.length) throw new ApiError(400, "Duplicate channel id");
+  targets.forEach((ch, idx) => {
+    ch.position = idx;
+  });
+  addAudit(s, guildId, actorId, "CHANNELS_REORDER", categoryId ? s.categories.find((c) => c.id === categoryId)?.name ?? categoryId : "(no category)", `${ids.length} channels`);
+  persist(s);
+  publish({ type: "channel.update", guildId });
+  return targets;
+}
+
+export function listEvents(guildId: string, viewerId = ME): ScheduledEvent[] {
+  const s = getStore();
+  requireGuildMember(s, guildId, viewerId);
+  return (s.events ?? [])
+    .filter((ev) => ev.guildId === guildId)
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+}
+
+export function createEvent(
+  guildId: string,
+  input: { title: string; description?: string; startsAt: string; endsAt?: string | null; channelId?: string | null },
+  actorId = ME,
+): ScheduledEvent {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  const title = (input.title ?? "").trim().slice(0, 80);
+  if (!title) throw new ApiError(400, "Event title is required");
+  const starts = new Date(input.startsAt);
+  if (!input.startsAt || Number.isNaN(starts.getTime())) throw new ApiError(400, "A valid start time is required");
+  let endsAt: string | null = null;
+  if (input.endsAt) {
+    const ends = new Date(input.endsAt);
+    if (Number.isNaN(ends.getTime()) || ends.getTime() <= starts.getTime()) throw new ApiError(400, "End time must be after the start time");
+    endsAt = ends.toISOString();
+  }
+  let channelId: string | null = null;
+  if (input.channelId) {
+    const ch = s.channels.find((c) => c.id === input.channelId && c.guildId === guildId && (c.type === "voice" || c.type === "text" || c.type === "announcement"));
+    if (!ch) throw new ApiError(400, "Event channel must be a text or voice channel in this server");
+    channelId = ch.id;
+  }
+  const ev: ScheduledEvent = {
+    id: nextId(s, "ev"),
+    guildId,
+    channelId,
+    title,
+    description: (input.description ?? "").trim().slice(0, 500),
+    startsAt: starts.toISOString(),
+    endsAt,
+    createdBy: actorId,
+    interested: [actorId],
+  };
+  s.events.push(ev);
+  addAudit(s, guildId, actorId, "EVENT_CREATE", title, starts.toISOString());
+  persist(s);
+  publish({ type: "event.update", guildId });
+  return ev;
+}
+
+export function toggleEventInterest(eventId: string, userId = ME): ScheduledEvent {
+  const s = getStore();
+  const ev = (s.events ?? []).find((e) => e.id === eventId);
+  if (!ev) throw new ApiError(404, "Event not found");
+  requireGuildMember(s, ev.guildId, userId);
+  if (ev.interested.includes(userId)) ev.interested = ev.interested.filter((id) => id !== userId);
+  else ev.interested.push(userId);
+  persist(s);
+  publish({ type: "event.update", guildId: ev.guildId });
+  return ev;
+}
+
+export function deleteEvent(eventId: string, actorId = ME): void {
+  const s = getStore();
+  const ev = (s.events ?? []).find((e) => e.id === eventId);
+  if (!ev) throw new ApiError(404, "Event not found");
+  if (ev.createdBy !== actorId) requireGuildPerm(s, ev.guildId, actorId, "MANAGE_GUILD");
+  s.events = s.events.filter((e) => e.id !== eventId);
+  addAudit(s, ev.guildId, actorId, "EVENT_DELETE", ev.title);
+  persist(s);
+  publish({ type: "event.update", guildId: ev.guildId });
 }
 
 /* ------------------------------------------------------------------ */

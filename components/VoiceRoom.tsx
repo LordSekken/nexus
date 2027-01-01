@@ -130,6 +130,35 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
             {voice.error}
           </p>
         )}
+        <div className="mt-4 max-w-md" data-testid="voice-mix">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Per-person volume</p>
+          {participants.filter((p) => p.userId !== boot.me).length === 0 && (
+            <p className="text-xs text-muted">No one else is here yet. Volumes appear when others join.</p>
+          )}
+          {participants
+            .filter((p) => p.userId !== boot.me)
+            .map((p) => {
+              const m = memberOf(p.userId);
+              if (!m) return null;
+              const vol = voice.volumes[p.userId] ?? 100;
+              return (
+                <div key={p.userId} className="flex items-center gap-2 py-1 text-sm" data-testid={`voice-volume-row-${p.userId}`}>
+                  <span className="w-24 truncate text-primary">{m.name}</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={vol}
+                    aria-label={`Volume for ${m.name}`}
+                    data-testid={`voice-volume-${p.userId}`}
+                    onChange={(e) => voice.setVolume(p.userId, Number(e.target.value))}
+                    className="flex-1"
+                  />
+                  <span className="w-10 text-right text-xs tabular-nums text-muted">{vol}%</span>
+                </div>
+              );
+            })}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-2 border-t border-[var(--c-divider)] bg-[var(--c-side)] px-4 py-3 pb-safe" data-testid="voice-controls">

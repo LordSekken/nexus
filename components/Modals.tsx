@@ -61,6 +61,7 @@ function CreateServerModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("");
   const [color, setColor] = useState("#5865f2");
+  const [template, setTemplate] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <Shell
@@ -79,7 +80,7 @@ function CreateServerModal({ onClose }: { onClose: () => void }) {
               const res = await fetch("/api/guilds", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: name.trim(), icon: icon.trim() || undefined, color }),
+                body: JSON.stringify({ name: name.trim(), icon: icon.trim() || undefined, color, template: template || undefined }),
               });
               const data = (await res.json().catch(() => ({}))) as { guild?: { id: string }; error?: string };
               setBusy(false);
@@ -102,6 +103,21 @@ function CreateServerModal({ onClose }: { onClose: () => void }) {
       <label className="block text-xs font-semibold uppercase tracking-wide text-muted">
         Server name
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="My Server" className="mt-1 w-full rounded bg-input px-3 py-2 text-sm text-primary outline-none ring-accent" autoFocus />
+      </label>
+      <label className="mt-4 block text-xs font-semibold uppercase tracking-wide text-muted">
+        Template
+        <select
+          value={template}
+          onChange={(e) => setTemplate(e.target.value)}
+          data-testid="server-template"
+          className="mt-1 w-full rounded bg-input px-3 py-2 text-sm text-primary outline-none ring-accent"
+        >
+          <option value="">Blank (one #general channel)</option>
+          <option value="gaming">Gaming — clips, find-a-game, Lounge + Game Night voice</option>
+          <option value="friends">Friends — off-topic, plans, Lounge voice</option>
+          <option value="study">Study group — resources, questions, Study Room voice</option>
+          <option value="community">Community — announcements, introductions, 2 voice channels</option>
+        </select>
       </label>
       <div className="mt-4 grid grid-cols-2 gap-3">
         <label className="block text-xs font-semibold uppercase tracking-wide text-muted">
@@ -345,9 +361,37 @@ function ProfileModal({ memberId, guildId, onClose }: { memberId: string; guildI
   const { boot, refresh, selectChannel, openSettings, toast } = useApp();
   const member = boot.members.find((m) => m.id === memberId);
   const [isFriend, setIsFriend] = useState(false);
+  const [note, setNote] = useState("");
+  const [bans, setBans] = useState<Array<{ memberId: string; reason: string; by: string; ts: string }>>([]);
   useEffect(() => {
     if (memberId === boot.me) window.dispatchEvent(new Event("nexus:open-friends"));
   }, [memberId, boot.me]);
+  useEffect(() => {
+    try {
+      setNote(localStorage.getItem(`nexus-note-${memberId}`) ?? "");
+    } catch {
+      setNote("");
+    }
+  }, [memberId]);
+  useEffect(() => {
+    const gid = guildId && guildId !== boot.me ? guildId : null;
+    if (!gid || !(boot.guildPermissions[gid] ?? []).includes("BAN_MEMBERS")) {
+      setBans([]);
+      return;
+    }
+    let alive = true;
+    fetch(`/api/guilds/${gid}/bans`)
+      .then((r) => (r.ok ? r.json() : { bans: [] }))
+      .then((d: { bans?: Array<{ memberId: string; reason: string; by: string; ts: string }> }) => {
+        if (alive) setBans(d.bans ?? []);
+      })
+      .catch(() => {
+        if (alive) setBans([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [guildId, boot.me, boot.guildPermissions]);
 
   if (!member) return null;
   const guild = guildId && guildId !== boot.me ? guildId : null;
@@ -463,6 +507,60 @@ function ProfileModal({ memberId, guildId, onClose }: { memberId: string; guildI
       </div>
 
       {member.bot && <p className="mt-3 text-xs text-muted">This member is a bot account.</p>}
+
+      <div className="mt-3 grid gap-3 text-xs text-muted sm:grid-cols-2">
+        <p data-testid="profile-joined">
+          <span className="font-semibold uppercase tracking-wide">Joined</span>
+          <br />
+          <span className="text-primary">
+            {member.createdAt ? new Date(member.createdAt).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" }) : "A while ago"}
+          </span>
+        </p>
+        <p>
+          <span className="font-semibold uppercase tracking-wide">Member since</span>
+          <br />
+          <span className="text-primary">{member.id}</span>
+        </p>
+      </div>
+
+      {member.id !== boot.me && (
+        <div className="mt-3">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
+            Note <span className="font-normal normal-case">(only you can see this)</span>
+          </p>
+          <textarea
+            value={note}
+            onChange={(e) => {
+              setNote(e.target.value);
+              try {
+                localStorage.setItem(`nexus-note-${memberId}`, e.target.value.slice(0, 300));
+              } catch {
+                /* private mode */
+              }
+            }}
+            rows={2}
+            maxLength={300}
+            data-testid="profile-note"
+            placeholder={`Add a private note about ${member.name}`}
+            className="w-full rounded bg-input px-2 py-1.5 text-sm text-primary outline-none ring-accent"
+          />
+        </div>
+      )}
+
+      {(() => {
+        const mine = bans.filter((b) => b.memberId === member.id);
+        if (mine.length === 0) return null;
+        return (
+          <div className="mt-3" data-testid="profile-bans">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Ban history</p>
+            {mine.map((b, i) => (
+              <p key={`${b.ts}-${i}`} className="text-xs text-danger">
+                {new Date(b.ts).toLocaleDateString()} · {b.reason || "No reason"} · by {boot.members.find((m) => m.id === b.by)?.name ?? b.by}
+              </p>
+            ))}
+          </div>
+        );
+      })()}
 
       {guild && (
         <div className="mt-4">

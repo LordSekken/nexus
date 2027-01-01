@@ -16,11 +16,14 @@ type Props = {
 
 export default function SearchModal({ open, onClose, onJump }: Props) {
   const { boot } = useApp();
+  const accessibleChannels = boot.channels.filter((c) => (boot.channelPermissions[c.id]?.length ?? 0) > 0);
   const [q, setQ] = useState("");
   const [from, setFrom] = useState("");
   const [inChannel, setInChannel] = useState("");
   const [has, setHas] = useState("");
   const [pinned, setPinned] = useState(false);
+  const [before, setBefore] = useState("");
+  const [after, setAfter] = useState("");
   const [results, setResults] = useState<Hit[]>([]);
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -32,14 +35,67 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
       setInChannel("");
       setHas("");
       setPinned(false);
+      setBefore("");
+      setAfter("");
       setResults([]);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
 
+  // Discord-style typed operators in the search box: from:kai in:#general has:image before:2026-01-01
+  const parsed = (() => {
+    let text = q;
+    let f = from;
+    let c = inChannel;
+    let h = has;
+    let b = before;
+    let a = after;
+    let p = pinned;
+    const tokens = q.match(/([a-z]+):(\S+)/gi) ?? [];
+    for (const tok of tokens) {
+      const idx = tok.indexOf(":");
+      const key = tok.slice(0, idx).toLowerCase();
+      const val = tok.slice(idx + 1);
+      if (key === "from") {
+        const m = boot.members.find((x) => x.id === val || x.name.toLowerCase() === val.toLowerCase());
+        if (m) {
+          f = m.id;
+          text = text.replace(tok, "");
+        }
+      } else if (key === "in") {
+        const name = val.replace(/^#/, "").toLowerCase();
+        const ch = accessibleChannels.find((x) => x.id === val || x.name.toLowerCase() === name);
+        if (ch) {
+          c = ch.id;
+          text = text.replace(tok, "");
+        }
+      } else if (key === "has") {
+        const hv = val.toLowerCase();
+        if (["file", "image", "link", "embed", "reaction"].includes(hv)) {
+          h = hv;
+          text = text.replace(tok, "");
+        }
+      } else if (key === "before" || key === "after") {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          if (key === "before") b = val;
+          else a = val;
+          text = text.replace(tok, "");
+        }
+      } else if (key === "pinned") {
+        if (val === "true" || val === "1") {
+          p = true;
+          text = text.replace(tok, "");
+        }
+      }
+    }
+    return { text: text.trim(), from: f, inChannel: c, has: h, before: b, after: a, pinned: p };
+  })();
+  const filterKey = `${parsed.text}|${parsed.from}|${parsed.inChannel}|${parsed.has}|${parsed.before}|${parsed.after}|${parsed.pinned}`;
+
   useEffect(() => {
     if (!open) return;
-    const hasFilter = q.trim() || from || inChannel || has || pinned;
+    const f = parsed;
+    const hasFilter = f.text || f.from || f.inChannel || f.has || f.pinned || f.before || f.after;
     if (!hasFilter) {
       setResults([]);
       setLoading(false);
@@ -48,11 +104,13 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
     setLoading(true);
     const t = setTimeout(() => {
       const params = new URLSearchParams();
-      if (q.trim()) params.set("q", q.trim());
-      if (from) params.set("from", from);
-      if (inChannel) params.set("in", inChannel);
-      if (has) params.set("has", has);
-      if (pinned) params.set("pinned", "1");
+      if (f.text) params.set("q", f.text);
+      if (f.from) params.set("from", f.from);
+      if (f.inChannel) params.set("in", f.inChannel);
+      if (f.has) params.set("has", f.has);
+      if (f.pinned) params.set("pinned", "1");
+      if (f.before) params.set("before", new Date(`${f.before}T00:00:00`).toISOString());
+      if (f.after) params.set("after", new Date(`${f.after}T23:59:59`).toISOString());
       fetch(`/api/search?${params.toString()}`)
         .then((r) => r.json())
         .then((data: { results?: Hit[] }) => setResults(data.results ?? []))
@@ -60,7 +118,8 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
         .finally(() => setLoading(false));
     }, 220);
     return () => clearTimeout(t);
-  }, [open, q, from, inChannel, has, pinned]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, filterKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -72,8 +131,6 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const accessibleChannels = boot.channels.filter((c) => (boot.channelPermissions[c.id]?.length ?? 0) > 0);
 
   return (
     <div className="fixed inset-0 z-[70] flex items-start justify-center bg-black/60 pt-[8vh] max-md:items-stretch max-md:pt-0" onClick={onClose}>
@@ -90,7 +147,8 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
             ref={inputRef}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search messages…"
+            placeholder="Search messages… (from: in: has: before: after:)"
+            data-testid="search-input"
             aria-label="Search text"
             className="flex-1 bg-transparent text-[15px] text-primary outline-none placeholder:text-muted"
           />
@@ -130,10 +188,35 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
             <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
             Pinned only
           </label>
+          <label className="flex items-center gap-1.5 rounded bg-input px-2 py-1.5 text-primary">
+            Before
+            <input
+              type="date"
+              aria-label="Before date"
+              data-testid="search-before"
+              value={before}
+              onChange={(e) => setBefore(e.target.value)}
+              className="bg-transparent text-primary outline-none"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 rounded bg-input px-2 py-1.5 text-primary">
+            After
+            <input
+              type="date"
+              aria-label="After date"
+              data-testid="search-after"
+              value={after}
+              onChange={(e) => setAfter(e.target.value)}
+              className="bg-transparent text-primary outline-none"
+            />
+          </label>
         </div>
+        <p className="border-b border-[var(--c-divider)] px-4 py-1.5 text-[11px] text-muted">
+          Tip: type <code>from:kai in:#general has:image before:2026-12-31 after:2026-01-01</code> in the box.
+        </p>
 
         <div className="flex-1 overflow-y-auto p-2 scroll-thin">
-          {!q.trim() && !from && !inChannel && !has && !pinned && (
+          {!q.trim() && !from && !inChannel && !has && !pinned && !before && !after && (
             <p className="px-3 py-8 text-center text-sm text-muted">
               Type a word, or pick a filter, to search across channels you can see.
             </p>
@@ -145,7 +228,7 @@ export default function SearchModal({ open, onClose, onJump }: Props) {
               ))}
             </div>
           )}
-          {!loading && (q.trim() || from || inChannel || has || pinned) && results.length === 0 && (
+          {!loading && (q.trim() || from || inChannel || has || pinned || before || after) && results.length === 0 && (
             <p className="px-3 py-8 text-center text-sm text-muted">No results found.</p>
           )}
           {!loading &&

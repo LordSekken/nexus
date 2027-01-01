@@ -64,7 +64,11 @@ Two-factor login (TOTP, any authenticator app) can be turned on in My Account.
 - **Moderation**: AutoMod (blocked words, invite links, mention limit, flood limit) and member
   timeouts, both enforced on the server and recorded in the audit log.
 - **Discovery and invites**: public server listing with search and tags, Explore Servers
-  modal, and a join page at `/invite/<code>`.
+  modal, a join page at `/invite/<code>`, and server templates in Create a Server.
+- **Polish**: drag-reorder servers and channels, per-server unread and mention badges, voice
+  channel text chat with per-person volume, member notes and ban history in the profile,
+  scheduled events with RSVP, search date filters and `from:`/`in:`/`has:`/`before:`/`after:`
+  operators, keyboard shortcut list (Ctrl+/), and a virtualised message list for long channels.
 - **Roles and permissions**: full role editor, channel and category overwrites with
   inheritance, and server-side enforcement on every API route.
 - **Moderation**: kick, ban, unban, audit log, slowmode.
@@ -107,6 +111,9 @@ Two-factor login (TOTP, any authenticator app) can be turned on in My Account.
 | GET/PUT | `/api/guilds/<id>/automod` | AutoMod settings (Manage Server). |
 | GET/POST/DELETE | `/api/guilds/<id>/timeouts` | List, add and remove member timeouts (Moderate Members). |
 | GET | `/api/discover`, `POST /api/discover/<id>/join` | Public server listing and join. |
+| PUT | `/api/guilds/<id>/channel-order` | Reorder channels inside one category (Manage Channels). |
+| GET/POST | `/api/scheduled-events` | List and create server events. |
+| POST/DELETE | `/api/scheduled-events/<id>` | Toggle RSVP (interested) / delete an event. |
 | DELETE | `/api/guilds/<id>/members/<memberId>` | Kick. |
 | GET/POST/DELETE | `/api/guilds/<id>/bans` | Ban list, ban, unban. |
 | GET | `/api/guilds/<id>/audit-log` | Audit log. |

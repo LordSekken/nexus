@@ -6,7 +6,7 @@ features and marks them **done**, **partial** or **missing**. It is updated afte
 Legend: **done** = works in the UI and is enforced on the server. **partial** = some of it works,
 or only the API exists. **missing** = not built yet.
 
-Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server Discovery, invite landing page).
+Last updated: batch 10 (Discord parity audit + gap list, drag reorder, mention badges, voice text chat and per-person volume, profile popout extras, search date filters/operators, templates, scheduled events, shortcuts, virtualised message list, load test, real e2e test, one-command check).
 
 ---
 
@@ -14,16 +14,17 @@ Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Server rail with server icons | **done** | `ServerRail` on the left, unread badges per server, home button for DMs, add-server button. |
+| Server rail with server icons | **done** | `ServerRail` on the left, grey unread badges and red mention badges per server, home button for DMs, add-server and Explore buttons. Servers can be drag-reordered (saved per user in `settings.guildOrder`). |
 | Create a server | **done** | Modal → `POST /api/guilds`. Owner gets `@everyone` + `Owner` role and `#general`. |
 | Text channels with categories | **done** | Collapsible categories, click header menu, create/edit/delete, move channel to category. |
 | Voice channels (list) | **partial** | Listed and selectable, but there is no call connection (see voice). |
 | Announcement channels | **partial** | Can be created; show as read-only in the chat pane, no follower/publish flow. |
+| Drag to reorder channels | **done** | With Manage Channels, drag a channel row onto another channel in the same category; saved with PUT `/api/guilds/<id>/channel-order`. Phones use the existing channel settings instead (no drag on touch). |
 | Channel topic, slowmode | **done** | Shown in the header; slowmode enforced on send for members without Manage Messages. |
 | Channel sidebar (Discord dark colours, spacing) | **done** | Discord palette `#1e1f22 / #2b2d31 / #313338`, selected rows, unread pills. |
 | Threads shown under their channel | **done** | Indented rows with thread icon. |
 | Server discovery / explore public servers | **done** | `GET /api/discover` lists servers whose owner turned on "List in Server Discovery" (Server Profile) with search and tags; Explore Servers button in the server rail and the phone server drawer; `POST /api/discover/<id>/join` joins and respects bans. |
-| Server templates | **missing** | — |
+| Server templates | **done** | Create a Server offers Blank, Gaming, Friends, Study group and Community templates; each adds categories, text channels and voice channels (POST `/api/guilds` with `template`). |
 
 ## 2. DMs and group DMs
 
@@ -46,7 +47,7 @@ Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server
 | Pinned messages | **done** | Pin/unpin with Pin Messages permission, pins side panel with jump. |
 | Attachments | **done** | `POST /api/files` saves files to disk under `data/uploads/` (25 MB per file, 6 per message, 10 per upload request) and messages link them as `/api/files/<id>`. |
 | Link and image embeds | **partial** | Auto link card and image embed for URLs; no oEmbed/site scraping, no video player. |
-| Message grouping | **done** | Same author within 5 minutes groups compact; day dividers. |
+| Message grouping | **done** | Same author within 5 minutes groups compact; day dividers; compact rows show the time on hover and every row has a full date tooltip. |
 | Slack-style markdown | **done** | Bold, italic, underline, strike, inline code, code blocks, quotes, spoilers. |
 | Mentions | **done** | `@Name`, `<@id>`, `@everyone`/`@here` (needs Mention Everyone), `#channel` links. |
 | Message context menu | **done** | Right-click on desktop, long-press / ⋯ opens bottom sheet on phone. |
@@ -70,7 +71,7 @@ Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server
 | Create thread from a message | **done** | Copies starter message, opens side panel (full overlay on phone). |
 | Replies inside thread | **done** | Uses the same chat pane; messages are scoped to the thread. |
 | Join thread | **done** | `POST /api/threads/<id>/join`; members list kept on the channel. |
-| Thread list in header and sidebar | **done** | Header threads popover and indented sidebar rows. |
+| Thread list in header and sidebar | **done** | Header threads popover, indented sidebar rows, and thread chips under the channel messages. |
 | Archived / locked threads, auto-archive | **missing** | Threads never archive. |
 | Threads inherit parent permissions | **done** | Read from parent channel, then that channel's category. |
 
@@ -123,6 +124,8 @@ Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Voice channels in the sidebar | **done** | Voice channels show who is in them under the channel (avatar, mute icon, LIVE tag for screen share). |
+| Voice channel text chat | **done** | Opening a voice channel shows the call panel and, below it, a text chat for that channel. Voice channels now accept messages (same Send Messages permission) and keep history. |
+| Per-person volume | **done** | The joined call panel lists every other member with a 0–100% volume slider (WebRTC audio element volume, on top of the output volume setting). |
 | Join / leave voice | **done** | Join Voice button on the channel screen, Leave button, members see each other join and leave live. |
 | Mute and deafen | **done** | Real microphone mute and remote audio mute, synced to every member in the room. |
 | Push to talk | **done** | Voice & Video → Input Mode = Push to Talk; hold Space or the Hold to talk button while connected. |
@@ -156,10 +159,11 @@ Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Search messages (Ctrl/Cmd+K) | **done** | Debounced search modal with jump-to-message highlight. |
+| Search filter syntax (from, in, has, before, after) | **done** | Both typed operators in the box and the picker/date controls map to the same `/api/search` parameters. |
 | Filter by author | **done** | `from` parameter and picker. |
 | Filter by channel | **done** | `in` parameter and picker. |
 | Filter by content (file, image, link, embed, reaction) | **done** | `has` parameter and picker. |
-| Pinned-only, before/after date, mentions | **done** | API supports all; pinned toggle in the UI. |
+| Pinned-only, before/after date, mentions | **done** | API supports all; the search modal has from/in/has pickers, a Pinned only toggle, Before and After date fields, and typed operators in the search box (`from:kai in:#general has:image before:2026-12-31 after:2026-01-01`). |
 | Permission-aware results | **done** | Results only include channels the caller can view. |
 | Pagination / infinite scroll | **missing** | Capped at 25 results (100 max via API). |
 
@@ -171,6 +175,8 @@ Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server
 | Image previews | **done** | Small JPEG thumbnail made in the browser and stored beside the file (`?thumb=1`), shown in the composer and in the message; click opens the full image. |
 | Link preview cards | **done** | Site, URL, title for plain links; image links render as images. |
 | Server-side upload storage | **done** | Files served by `GET /api/files/<id>` with `nosniff` and a sandbox CSP; channel access is checked when the file belongs to a channel. |
+| Virtualised long message lists | **done** | Above 120 messages only the visible window (plus 600 px overscan) is in the DOM, with measured row heights and top/bottom spacers. A 5000-message channel keeps about 35–45 message nodes in the DOM. |
+| Lazy-loaded images | **done** | Attachment images, embed images and composer thumbnails use `loading="lazy" decoding="async"`. Avatars are initials, so they need no image loading. |
 | Video / audio embeds | **partial** | Uploaded audio and video attachments play inline; URL embeds still have no player. |
 | Upload progress and failures | **done** | Per-file progress bar in the composer, server error text on the chip and in a toast, send is blocked while an upload runs. |
 | Content type checks and size limit | **done** | Extension allow-list, blocked types (html, svg, exe, scripts…), declared MIME must match the extension, image/video/audio/PDF/ZIP magic-byte check, 25 MB cap. |
@@ -215,7 +221,11 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Nested user settings screens | **done** | My Account, Appearance, Notifications, Voice & Video, Privacy & Safety, Devices, Language, Advanced, Developer. |
-| Nested server settings screens | **done** | Overview, Roles → role → Permissions/Colour/Members, Emoji, Stickers, Invites, Moderation, Audit Log, Integrations, Members, Bans, Server Profile, Delete Server. |
+| Nested server settings screens | **done** | Overview, Roles → role → Permissions/Colour/Members, Emoji, Stickers, Invites, Moderation, Events, Audit Log, Integrations, Members, Bans, Server Profile, Delete Server. |
+| Member profile popout | **done** | Profile modal shows the member since date, roles (with add/remove for Manage Roles), a private per-member note saved in this browser, and ban history for moderators (fetched from `/api/guilds/<id>/bans`). Kick and Ban buttons stay. |
+| Server templates | **done** | See Guilds and channels: five built-in templates in Create a Server. |
+| Scheduled events | **done** | Server Settings → Events (Manage Server) creates and deletes events with title, description, start time and channel. Upcoming events show in the sidebar with an Interested/Going RSVP toggle and going count; API: GET/POST `/api/scheduled-events`, POST (RSVP) and DELETE `/api/scheduled-events/<id>`. |
+| Keyboard shortcuts | **done** | Ctrl/Cmd+K search, Ctrl/Cmd+/ shortcut list (a dialog), Ctrl+Shift+M mute, Ctrl+Shift+D deafen, Alt+↑/↓ previous/next channel, Esc closes menus/dialogs/panels, Space push to talk in voice. |
 | Nested channel and category settings | **done** | Overview, Permissions, Invites, Webhooks, Delete; category overrides. |
 | Breadcrumbs + back stack | **done** | Keeps your place on desktop and phone. |
 | Real password change / 2FA enforcement | **done** | Passwords use scrypt with per-password salt. Login at `/login`; password change needs the current password. Optional TOTP 2FA (RFC 6238, 30 s, ±1 step window) is set up in My Account with any authenticator app and enforced at login. |
@@ -235,10 +245,67 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 | Safe-area padding | **done** | `viewport-fit=cover` plus safe-area padding on header, bottom nav, sheets and dialogs. |
 | True native Android app | **missing** | The PWA covers the home-screen use case; no Play Store wrapper yet. |
 
+
+## 20. Discord parity audit (batch 10)
+
+Went through Discord as a user on desktop and phone and compared it with Nexus. Status key: **done** = usable end to end, **partial** = works but smaller than Discord, **missing** = not built.
+
+### Items requested in this batch
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Drag to reorder servers | **done** | Desktop server rail, saved per user (`settings.guildOrder`). |
+| Drag to reorder channels | **done** | Desktop channel sidebar within one category (Manage Channels); mobile has no drag (needs a long-press move UI). |
+| Unread and mention badges per server | **done** | Grey unread count, red mention count on the server rail, channel rows and DM button. Mentions come from `/api/bootstrap` → `mentionsByChannel` and clear on read. |
+| Voice channel text chat | **done** | Text chat below the call panel; voice channels accept messages. |
+| Call panel with per-person volume | **done** | Participant volume sliders in the joined call panel (`useVoice.setVolume`). |
+| Member profile popout: roles, joined date, notes, ban history | **done** | Roles chips (add/remove with Manage Roles), joined date, private browser-local note, ban history for moderators. Notes do not sync between devices. |
+| Stickers and emoji management | **done** | Server Settings → Emoji / Stickers already had create, list and delete through `/api/guilds/<id>/emojis`. Stickers are display-only in Settings (not yet selectable in the composer). |
+| Code blocks and spoilers | **done** | Markdown renders fenced code blocks with an optional language line and click-to-reveal spoilers (`||text||`). No copy-code button. |
+| Slash command autocomplete | **done** | Composer suggests built-in and custom `/commands` while typing. |
+| Thread list view | **done** | Header threads popover, sidebar rows under the parent channel, and thread chips under the messages. |
+| Pinned messages panel | **done** | Header pin button opens the panel with jump-to-message. |
+| Search filters (from, in, has, before, after) | **done** | Typed syntax in the search box plus pickers and date fields. |
+| Server templates | **done** | Five templates in Create a Server. |
+| Scheduled events | **done** | Server Settings → Events plus sidebar upcoming events with RSVP. |
+| Keyboard shortcuts | **done** | Shortcut dialog (Ctrl+/), search, mute/deafen, channel switching. No arrow-key message selection yet. |
+| Message grouping with timestamps on hover | **done** | Compact rows show the time on hover; full rows show a full-date tooltip. |
+
+### Other big gaps still open (worked on next)
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Reports / member screening | **missing** | No report button or review queue. |
+| Bot interactions (buttons, select menus, modals) | **missing** | Bots receive events and can send messages, but cannot send interactive components. |
+| Camera video in calls | **missing** | Voice, screen share video and screen share audio-less tiles only. |
+| TURN server for internet calls | **missing** | Needs a paid server/service; see `docs/voice.md`. |
+| Threads archive / lock / auto-archive | **missing** | Threads never archive. |
+| Per-channel notification overrides / mute | **missing** | Settings are global per user. |
+| Web Push while the app is closed | **missing** | Browser notifications only fire while a tab is open. |
+| Message forwarding / crosspost | **missing** | — |
+| DM close / hide, friend suggestions, blocked users | **missing** | — |
+| Super reactions, reaction hover list | **missing** / **partial** | Counts and "me" state only. |
+| Vanity invite URLs | **missing** | `/invite/<code>` works with random codes. |
+| Native Android app (and phone screen share) | **missing** | PWA only; mobile Chrome does not allow screen share. |
+| Avatar upload / profile banners | **missing** | Initials avatars. |
+| Sticker picker in the composer | **partial** | Stickers can be managed but not sent as big stickers. |
+| Language translations | **partial** | Preference saved; UI stays English. |
+| Device session management (remote sign-out) | **partial** | Device list is shown, sign-out not enforced. |
+| Discovery categories | **partial** | Free-text search + tag filter only. |
+| Screen share with system audio | **missing** | Video only; no shared audio track. |
+
+### Performance and load (batch 10)
+
+- Message list virtualisation: channels over 120 messages render only the visible rows plus 600 px overscan. Row heights are measured in the browser and cached; spacers hold the scroll height. Small channels and threads render as before.
+- Images: attachment/embed/composer images are lazy-loaded with async decoding. Avatars are text initials.
+- `npm run test:load` fills a temporary server with 5000 messages, opens it in headless Edge and reports first paint and scroll frame times. Latest run: **first paint 250 ms**, **90 scroll frames**, **average frame 34.4 ms**, **p95 50 ms**, **max 66.7 ms**, **11 frames over 34 ms**, **41 message nodes in the DOM** (35 after scrolling). That run used the local dev server on the same PC (headless Edge, 1280×800); a real GPU browser should be smoother.
+- `npm run test:e2e` starts (or reuses) the server on 3002, signs in two real accounts through invite-code sign-up, checks that they can post in `#general` but get 403 in `mod-chat` and on role creation, then runs a bot with its bearer token through the SSE gateway (ready frame, message.create push, bot send, denied channel, invalid token 401). Latest run: **23/23 checks passed**.
+- `npm run check` runs typecheck, vitest, production build, e2e and the phone layout check in one command. It stops whatever listens on 3002 before the build (next build rewrites `.next`) and starts `next start` on 3002 for the browser checks.
+
 ---
 
 ## Next pass (highest value first)
 
 1. TURN server for internet voice calls; camera video; Nexus Screen APK on the same signalling.
-2. Reports / member screening; per-channel notification overrides; vanity URLs.
-3. Bot interaction responses (buttons/menus) on top of the event stream; web push while the app is closed.
+2. Reports / member screening; per-channel notification overrides; thread archive; sticker picker and send.
+3. Bot interaction responses (buttons/menus) on top of the event stream; web push while the app is closed; mobile long-press channel move UI.

@@ -131,6 +131,18 @@ export type AutoModConfig = {
   spamLimit: number;
 };
 
+export type ScheduledEvent = {
+  id: string;
+  guildId: string;
+  channelId: string | null;
+  title: string;
+  description: string;
+  startsAt: string;
+  endsAt: string | null;
+  createdBy: string;
+  interested: string[];
+};
+
 export type Timeout = {
   guildId: string;
   memberId: string;
@@ -270,6 +282,8 @@ export type UserSettings = {
   email: string;
   status: Presence;
   customStatus: string;
+  /** Per-user server rail order (guild ids). */
+  guildOrder?: string[];
 };
 
 export type SlashCommand = {
@@ -329,6 +343,7 @@ export type Store = {
   sessions: Session[];
   automod: Record<string, AutoModConfig>;
   timeouts: Timeout[];
+  events: ScheduledEvent[];
   nextId: number;
 };
 
@@ -354,6 +369,8 @@ export type Bootstrap = {
   commands: SlashCommand[];
   automod: Record<string, AutoModConfig>;
   timeouts: Timeout[];
+  events: ScheduledEvent[];
+  mentionsByChannel: Record<string, number>;
   unreadByChannel: Record<string, number>;
   myGuildIds: string[];
   /** Effective guild-level permissions for the viewer, by guild id. */

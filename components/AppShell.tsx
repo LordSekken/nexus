@@ -37,6 +37,7 @@ export default function AppShell({ bootstrap }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; header?: ReactNode } | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [pinsOpen, setPinsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pins, setPins] = useState<MessageView[] | null>(null);
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -137,16 +138,49 @@ export default function AppShell({ bootstrap }: Props) {
     updateUnreadTitle(unreadTotal, boot.settings.notifications.unreadBadge);
   }, [unreadTotal, boot.settings.notifications.unreadBadge]);
 
+  // refs used by the global keyboard handler (defined before useVoice)
+  const activeChannelRef = useRef<string | null>(null);
+  const voiceRef = useRef<ReturnType<typeof useVoice> | null>(null);
+
   // Keyboard shortcuts + custom events
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        voiceRef.current?.toggleMute();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        voiceRef.current?.toggleDeafen();
+        return;
+      }
+      if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        const b = bootRef.current;
+        const list = b.channels.filter((c) => (b.channelPermissions[c.id]?.length ?? 0) > 0 && c.type !== "thread");
+        if (list.length === 0) return;
+        e.preventDefault();
+        const idx = list.findIndex((c) => c.id === activeChannelRef.current);
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        const next = list[(idx + step + list.length) % list.length];
+        if (next) window.dispatchEvent(new CustomEvent("nexus:goto", { detail: { channelId: next.id } }));
+        return;
       }
       if (e.key === "Escape") {
         setPinsOpen(false);
         setServerDrawer(false);
+        setShortcutsOpen(false);
+        setModal(null);
       }
     };
     const onRefresh = () => void refresh();
@@ -230,12 +264,14 @@ export default function AppShell({ bootstrap }: Props) {
 
   const openMenu = useCallback((m: { x: number; y: number; items: MenuItem[]; header?: ReactNode }) => setMenu(m), []);
 
+  activeChannelRef.current = activeChannelId;
   const voice = useVoice({
     meId: boot.me,
     pttMode: boot.settings.voice.inputMode === "push",
     voiceSettings: boot.settings.voice,
     onError: toast,
   });
+  voiceRef.current = voice;
 
   const canGuild = useCallback(
     (guildId: string | null | undefined, perm: string) => !!guildId && (boot.guildPermissions[guildId] ?? []).includes(perm),
@@ -534,6 +570,50 @@ export default function AppShell({ bootstrap }: Props) {
         />
         <FriendsModal open={friendsOpen} onClose={() => setFriendsOpen(false)} />
         <ModalHost modal={modal} onClose={() => setModal(null)} />
+        {shortcutsOpen && (
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4"
+            onClick={() => setShortcutsOpen(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-xl surface-float p-5 shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Keyboard shortcuts"
+              data-testid="shortcuts-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center">
+                <h2 className="flex-1 text-base font-semibold text-header">Keyboard shortcuts</h2>
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen(false)}
+                  aria-label="Close shortcuts"
+                  className="rounded p-1 text-muted hover:text-primary"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <ul className="space-y-2 text-sm">
+                {[
+                  ["Ctrl / Cmd + K", "Search messages"],
+                  ["Ctrl / Cmd + /", "Show this shortcut list"],
+                  ["Ctrl + Shift + M", "Mute or unmute the microphone"],
+                  ["Ctrl + Shift + D", "Deafen or undeafen"],
+                  ["Alt + ↓ / Alt + ↑", "Next or previous channel"],
+                  ["Space (hold)", "Push to talk, when Input Mode is Push to Talk"],
+                  ["Enter / Shift + Enter", "Send message / new line"],
+                  ["Esc", "Close menus, dialogs and panels"],
+                ].map(([keys, what]) => (
+                  <li key={keys} className="flex items-center justify-between gap-3">
+                    <span className="text-muted">{what}</span>
+                    <kbd className="rounded bg-input px-2 py-0.5 text-xs font-medium text-primary">{keys}</kbd>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
         {settingsStack && <SettingsRoot stack={settingsStack} setStack={(s) => setSettingsStack(s)} onClose={() => setSettingsStack(null)} />}
 
         {pinsOpen && (
