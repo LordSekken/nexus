@@ -1850,6 +1850,31 @@ function ChannelScreen({
               <Field label="Topic">
                 <textarea value={form.topic ?? channel.topic} disabled={!canManage} rows={2} onChange={(e) => setForm({ ...form, topic: e.target.value })} className={inputCls} />
               </Field>
+              {channel.type === "forum" && (
+                <>
+                  <Field label="Forum tags" hint="Comma separated, for example: help, bug, show-and-tell. Members pick tags when they make a post.">
+                    <input
+                      value={form.forumTags ?? (channel.forumTags ?? []).join(", ")}
+                      disabled={!canManage}
+                      data-testid="forum-tags-input"
+                      onChange={(e) => setForm({ ...form, forumTags: e.target.value })}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Default sort">
+                    <select
+                      value={form.forumSort ?? channel.forumSort ?? "activity"}
+                      disabled={!canManage}
+                      data-testid="forum-sort-select"
+                      onChange={(e) => setForm({ ...form, forumSort: e.target.value })}
+                      className={inputCls}
+                    >
+                      <option value="activity">Latest activity</option>
+                      <option value="latest">Newest posts</option>
+                    </select>
+                  </Field>
+                </>
+              )}
               <Field label="Slowmode (seconds, 0 = off)" hint="Members without Manage Messages must wait this long between messages.">
                 <input type="number" min={0} value={form.slowmode ?? String(channel.slowmodeSec ?? 0)} disabled={!canManage} onChange={(e) => setForm({ ...form, slowmode: e.target.value })} className={inputCls} />
               </Field>
@@ -1876,6 +1901,8 @@ function ChannelScreen({
                         topic: form.topic ?? channel.topic,
                         slowmodeSec: Number(form.slowmode ?? channel.slowmodeSec ?? 0),
                         categoryId: form.categoryId !== undefined ? form.categoryId || null : undefined,
+                        forumTags: form.forumTags !== undefined && channel.type === "forum" ? form.forumTags.split(",").map((t) => t.trim()).filter(Boolean) : undefined,
+                        forumSort: channel.type === "forum" ? form.forumSort ?? channel.forumSort ?? "activity" : undefined,
                       }),
                     });
                     const data = (await res.json().catch(() => ({}))) as { error?: string };

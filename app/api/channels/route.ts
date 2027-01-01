@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     }
     const channel = createChannel(data.guildId, {
       name: data.name,
-      type: typeof data.type === "string" ? (data.type as "text" | "voice" | "announcement") : "text",
+      type: typeof data.type === "string" ? (data.type as "text" | "voice" | "announcement" | "forum" | "stage") : "text",
       categoryId: typeof data.categoryId === "string" ? data.categoryId : null,
       topic: typeof data.topic === "string" ? data.topic : "",
       slowmodeSec: paramInt(String(data.slowmodeSec ?? ""), 0),

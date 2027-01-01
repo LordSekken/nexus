@@ -1098,7 +1098,8 @@ export function createChannel(
   const guild = requireGuildPerm(s, guildId, actorId, "MANAGE_CHANNELS");
   const name = (input.name ?? "").trim().toLowerCase().replace(/[^a-z0-9-_ ]/g, "").replace(/\s+/g, "-").slice(0, 40);
   if (!name) throw new ApiError(400, "Channel name is required");
-  const type: ChannelType = input.type === "voice" || input.type === "announcement" ? input.type : "text";
+  const type: ChannelType =
+    input.type === "voice" || input.type === "announcement" || input.type === "forum" || input.type === "stage" ? input.type : "text";
   if (input.categoryId) {
     const cat = s.categories.find((c) => c.id === input.categoryId && c.guildId === guildId);
     if (!cat) throw new ApiError(404, "Category not found");
@@ -1113,10 +1114,11 @@ export function createChannel(
     categoryId: input.categoryId ?? null,
     position,
     slowmodeSec: Math.max(0, Math.min(21600, input.slowmodeSec ?? 0)),
+    ...(type === "forum" ? { forumTags: [], forumSort: "activity" as const } : {}),
     unread: 0,
   };
   s.channels.push(ch);
-  addAudit(s, guildId, actorId, "CHANNEL_CREATE", `${type === "voice" ? "🔊" : "#"}${name}`);
+  addAudit(s, guildId, actorId, "CHANNEL_CREATE", `${type === "voice" || type === "stage" ? "🔊" : "#"}${name}`);
   persist(s);
   publish({ type: "channel.update", guildId });
   return ch;
@@ -1137,7 +1139,15 @@ export function createCategory(guildId: string, name: string, actorId = ME): Cat
 
 export function updateChannel(
   channelId: string,
-  patch: { name?: string; topic?: string; slowmodeSec?: number; categoryId?: string | null; nsfw?: boolean },
+  patch: {
+    name?: string;
+    topic?: string;
+    slowmodeSec?: number;
+    categoryId?: string | null;
+    nsfw?: boolean;
+    forumTags?: string[];
+    forumSort?: "latest" | "activity";
+  },
   actorId = ME,
 ): Channel {
   const s = getStore();
@@ -1157,6 +1167,16 @@ export function updateChannel(
   if (patch.topic !== undefined) ch.topic = patch.topic.slice(0, 200);
   if (patch.slowmodeSec !== undefined) ch.slowmodeSec = Math.max(0, Math.min(21600, Number(patch.slowmodeSec) || 0));
   if (patch.nsfw !== undefined) ch.nsfw = !!patch.nsfw;
+  if (patch.forumTags !== undefined) {
+    if (ch.type !== "forum") throw new ApiError(400, "Only forum channels have tags");
+    const tags = [...new Set((Array.isArray(patch.forumTags) ? patch.forumTags : []).map((t) => String(t).trim().slice(0, 20)).filter(Boolean))].slice(0, 20);
+    ch.forumTags = tags;
+    addAudit(s, ch.guildId, actorId, "CHANNEL_UPDATE", `#${ch.name} tags`, tags.join(", ") || "none");
+  }
+  if (patch.forumSort !== undefined) {
+    if (patch.forumSort !== "latest" && patch.forumSort !== "activity") throw new ApiError(400, "forumSort must be latest or activity");
+    ch.forumSort = patch.forumSort;
+  }
   if (patch.categoryId !== undefined) {
     if (patch.categoryId && !s.categories.some((c) => c.id === patch.categoryId && c.guildId === ch.guildId)) {
       throw new ApiError(404, "Category not found");
@@ -1220,13 +1240,18 @@ export function deleteCategory(categoryId: string, actorId = ME): void {
 /* Threads                                                             */
 /* ------------------------------------------------------------------ */
 
-export function createThread(channelId: string, input: { name: string; messageId?: string; actorId?: string }): Channel {
+export function createThread(channelId: string, input: { name: string; messageId?: string; actorId?: string; tags?: string[] }): Channel {
   const s = getStore();
   const actorId = input.actorId ?? ME;
   const parent = requireChannel(s, channelId);
   requireChannelPerm(s, channelId, actorId, "CREATE_THREADS");
   const name = (input.name ?? "").trim().slice(0, 80);
   if (!name) throw new ApiError(400, "Thread name is required");
+  let tags: string[] | undefined;
+  if (parent.type === "forum") {
+    const allowed = parent.forumTags ?? [];
+    tags = [...new Set((input.tags ?? []).map((t) => String(t).trim()).filter((t) => allowed.includes(t)))].slice(0, 5);
+  }
   const thread: Channel = {
     id: nextId(s, "t"),
     guildId: parent.guildId,
@@ -1239,6 +1264,8 @@ export function createThread(channelId: string, input: { name: string; messageId
     members: [actorId],
     position: getThreadsForChannel(s, parent.id).length,
     unread: 0,
+    createdAt: new Date().toISOString(),
+    ...(tags ? { tags } : {}),
   };
   s.channels.push(thread);
   if (input.messageId) {
@@ -2825,4 +2852,70 @@ export function updateServerOverride(guildId: string, mode: string | null, userI
   persist(s);
   publish({ type: "settings.update", to: [userId] });
   return stg;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Forum channels                                                      */
+/* ------------------------------------------------------------------ */
+
+export type ForumPostView = {
+  id: string;
+  name: string;
+  authorId: string;
+  authorName: string;
+  snippet: string;
+  tags: string[];
+  replyCount: number;
+  messageCount: number;
+  createdAt: string;
+  lastActivityAt: string;
+};
+
+/** Posts of a forum channel (threads with their first message) sorted by newest or latest activity. */
+export function getForumPosts(channelId: string, opts: { sort?: string; tag?: string } = {}, viewerId = ME): ForumPostView[] {
+  const s = getStore();
+  const forum = requireChannel(s, channelId);
+  if (forum.type !== "forum") throw new ApiError(400, "Not a forum channel");
+  requireChannelAccess(s, channelId, viewerId);
+  const sort = opts.sort === "latest" ? "latest" : opts.sort === "activity" ? "activity" : forum.forumSort === "latest" ? "latest" : "activity";
+  const tag = (opts.tag ?? "").trim();
+  const posts: ForumPostView[] = [];
+  for (const t of s.channels) {
+    if (t.type !== "thread" || t.parentId !== forum.id || t.archived) continue;
+    if (tag && !(t.tags ?? []).includes(tag)) continue;
+    const msgs = s.messages.filter((m) => m.channelId === t.id).sort((a, b) => a.ts.localeCompare(b.ts));
+    const first = msgs[0];
+    const last = msgs[msgs.length - 1];
+    const author = getMember(s, t.ownerId ?? first?.authorId ?? "");
+    posts.push({
+      id: t.id,
+      name: t.name,
+      authorId: t.ownerId ?? first?.authorId ?? "",
+      authorName: author?.name ?? "Unknown",
+      snippet: first?.text ?? "",
+      tags: t.tags ?? [],
+      replyCount: Math.max(0, msgs.length - 1),
+      messageCount: msgs.length,
+      createdAt: t.createdAt ?? first?.ts ?? new Date(0).toISOString(),
+      lastActivityAt: last?.ts ?? t.createdAt ?? new Date(0).toISOString(),
+    });
+  }
+  posts.sort((a, b) => (sort === "latest" ? b.createdAt.localeCompare(a.createdAt) : b.lastActivityAt.localeCompare(a.lastActivityAt)) || b.id.localeCompare(a.id));
+  return posts;
+}
+
+/** Create a forum post: a thread in the forum plus its first message. */
+export function createForumPost(channelId: string, input: { title: string; content: string; tags?: string[] }, actorId = ME): { thread: Channel; post: ForumPostView } {
+  const s = getStore();
+  const forum = requireChannel(s, channelId);
+  if (forum.type !== "forum") throw new ApiError(400, "Not a forum channel");
+  const title = (input.title ?? "").trim().slice(0, 80);
+  const content = (input.content ?? "").trim().slice(0, 2000);
+  if (!title) throw new ApiError(400, "Post title is required");
+  if (!content) throw new ApiError(400, "Post message is required");
+  const thread = createThread(channelId, { name: title, actorId, tags: input.tags });
+  addMessage({ channelId: thread.id, authorId: actorId, text: content });
+  const post = getForumPosts(channelId, {}, actorId).find((p) => p.id === thread.id)!;
+  return { thread, post };
 }

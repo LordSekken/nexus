@@ -32,6 +32,8 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
         slowmodeSec: data.slowmodeSec !== undefined ? paramInt(String(data.slowmodeSec), 0) : undefined,
         categoryId: data.categoryId === null ? null : typeof data.categoryId === "string" ? data.categoryId : undefined,
         nsfw: typeof data.nsfw === "boolean" ? data.nsfw : undefined,
+        forumTags: Array.isArray(data.forumTags) ? data.forumTags.map(String) : undefined,
+        forumSort: data.forumSort === "latest" || data.forumSort === "activity" ? data.forumSort : undefined,
       },
       actorId(req),
     );

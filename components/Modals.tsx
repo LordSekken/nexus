@@ -137,7 +137,7 @@ function CreateChannelModal({ guildId, categoryId, onClose }: { guildId: string;
   const { boot, refresh, selectChannel, toast } = useApp();
   const categories = boot.categories.filter((c) => c.guildId === guildId);
   const [name, setName] = useState("");
-  const [type, setType] = useState<"text" | "voice" | "announcement">("text");
+  const [type, setType] = useState<"text" | "voice" | "announcement" | "forum" | "stage">("text");
   const [cat, setCat] = useState<string>(categoryId ?? "");
   const [topic, setTopic] = useState("");
   return (
@@ -183,7 +183,9 @@ function CreateChannelModal({ guildId, categoryId, onClose }: { guildId: string;
           [
             ["text", "Text", "Send messages, images and links"],
             ["voice", "Voice", "Hang out with voice (placeholder screen)"],
-            ["announcement", "Announcement", "Read-only updates for the server"],
+            ["forum", "Forum", "Posts with tags and sorting; each post has its own replies"],
+            ["announcement", "Announcement", "Read-only updates the server can follow and crosspost"],
+            ["stage", "Stage", "One or a few speakers on stage, everyone else listens and can raise a hand"],
           ] as const
         ).map(([id, label, desc]) => (
           <label key={id} className="mt-1 flex cursor-pointer items-start gap-2 rounded px-1 py-1.5 hover-row">

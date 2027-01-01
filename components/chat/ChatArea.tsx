@@ -9,6 +9,7 @@ import MessageInput from "./MessageInput";
 import VoiceRoom from "@/components/VoiceRoom";
 import { dayKey, dayLabel } from "@/lib/client";
 import type { Channel, Member, MessageView } from "@/lib/types";
+import ForumView from "./ForumView";
 
 /** Above this many messages the list is virtualised (only the visible window is in the DOM). */
 const VIRTUAL_THRESHOLD = 120;
@@ -325,6 +326,10 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
     () => boot.channels.filter((t) => t.type === "thread" && t.parentId === channel.id),
     [boot.channels, channel.id],
   );
+
+  if (channel.type === "forum" && !embedded) {
+    return <ForumView channel={channel} />;
+  }
 
   if (channel.type === "voice" && !embedded) {
     return (

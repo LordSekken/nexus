@@ -161,7 +161,8 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
   const canSee = (c: Channel) => (boot.channelPermissions[c.id]?.length ?? 0) > 0;
 
   const textIcon = (c: Channel) => {
-    if (c.type === "voice") return <Volume2 size={18} className="shrink-0 text-muted" />;
+    if (c.type === "voice" || c.type === "stage") return <Volume2 size={18} className="shrink-0 text-muted" />;
+    if (c.type === "forum") return <MessageSquare size={17} className="shrink-0 text-muted" />;
     if (c.type === "thread") return <MessageSquare size={16} className="shrink-0 text-muted" />;
     if (c.guildId === null) return null;
     return <Hash size={18} className="shrink-0 text-muted" />;
@@ -209,7 +210,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
     const active = c.id === activeChannelId;
     const unread = boot.unreadByChannel[c.id] ?? 0;
     const mentions = boot.mentionsByChannel?.[c.id] ?? 0;
-    const inVoice = c.type === "voice" ? voice.rooms[c.id] ?? [] : [];
+    const inVoice = c.type === "voice" || c.type === "stage" ? voice.rooms[c.id] ?? [] : [];
     return (
       <Fragment key={c.id}>
         <button
@@ -231,7 +232,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
           onTouchMove={cancelLongPress}
           onTouchCancel={cancelLongPress}
           aria-current={active ? "page" : undefined}
-          aria-label={`${c.type === "voice" ? "Voice" : c.type === "thread" ? "Thread" : "Text"} channel ${c.name}`}
+          aria-label={`${c.type === "voice" ? "Voice" : c.type === "stage" ? "Stage" : c.type === "forum" ? "Forum" : c.type === "thread" ? "Thread" : "Text"} channel ${c.name}`}
           data-channel-id={c.id}
           className={`group flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[15px] ring-accent ${
             active ? "bg-selected text-header" : "text-muted hover-row hover:text-primary"

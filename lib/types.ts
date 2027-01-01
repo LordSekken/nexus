@@ -107,7 +107,7 @@ export type Message = {
   forwardedFrom?: { channelId: string; channelName: string; authorName: string; ts: string };
 };
 
-export type ChannelType = "text" | "voice" | "announcement" | "thread" | "dm" | "group-dm";
+export type ChannelType = "text" | "voice" | "announcement" | "stage" | "forum" | "thread" | "dm" | "group-dm";
 
 export type Channel = {
   id: string;
@@ -117,6 +117,13 @@ export type Channel = {
   type: ChannelType;
   categoryId?: string | null;
   parentId?: string | null; // for threads
+  /** Forum channels: tags a post can use. */
+  forumTags?: string[];
+  /** Forum channels: default sort order. */
+  forumSort?: "latest" | "activity";
+  /** Forum posts (threads in a forum): chosen tags. */
+  tags?: string[];
+  createdAt?: string;
   position?: number;
   dm?: boolean;
   recipientIds?: string[]; // for DM / group DM
