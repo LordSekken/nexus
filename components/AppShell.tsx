@@ -373,7 +373,7 @@ export default function AppShell({ bootstrap }: Props) {
   };
 
   const threads = useMemo(
-    () => (channel ? boot.channels.filter((t) => t.type === "thread" && t.parentId === channel.id && accessible(t)) : []),
+    () => (channel ? boot.channels.filter((t) => t.type === "thread" && t.parentId === channel.id && (t.archived || accessible(t))) : []),
     [boot.channels, channel, accessible],
   );
 

@@ -38,7 +38,7 @@ export default function Header({
   threads,
   onOpenThread,
 }: Props) {
-  const { boot, openSettings, canChannel, toast } = useApp();
+  const { boot, openSettings, canChannel, toast, refresh } = useApp();
   const [threadsOpen, setThreadsOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const unread = boot.notifications.filter((n) => !n.read);
@@ -225,10 +225,10 @@ export default function Header({
           <div className="absolute right-3 top-full z-40 mt-2 w-72 max-w-[88vw] overflow-hidden rounded-lg surface-float shadow-2xl border border-[var(--c-divider)] animate-pop">
             <p className="border-b border-[var(--c-divider)] px-3 py-2 text-sm font-semibold text-header">Threads</p>
             <div className="max-h-72 overflow-y-auto p-1 scroll-thin">
-              {threads.length === 0 && (
+              {threads.filter((t) => !t.archived).length === 0 && (
                 <p className="px-3 py-5 text-center text-sm text-muted">No threads yet. Right-click a message to start one.</p>
               )}
-              {threads.map((t) => (
+              {threads.filter((t) => !t.archived).map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -242,6 +242,45 @@ export default function Header({
                   <span className="flex-1 truncate">{t.name}</span>
                 </button>
               ))}
+              {threads.some((t) => t.archived) && (
+                <>
+                  <p className="mt-2 border-t border-[var(--c-divider)] px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted" data-testid="archived-threads-label">
+                    Archived
+                  </p>
+                  {threads.filter((t) => t.archived).map((t) => (
+                    <div key={t.id} className="flex items-center gap-1 rounded px-2 py-1.5 text-sm hover-row" data-testid={`archived-thread-${t.id}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThreadsOpen(false);
+                          onOpenThread(t.id);
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-muted ring-accent"
+                      >
+                        <MessageSquare size={16} />
+                        <span className="flex-1 truncate">{t.name}</span>
+                      </button>
+                      {canChannel(t.id, "MANAGE_THREADS") && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch(`/api/threads/${t.id}/archive`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ archived: false }),
+                            });
+                            toast(res.ok ? "Thread unarchived" : "Could not unarchive the thread");
+                            if (res.ok) await refresh();
+                          }}
+                          className="rounded bg-input px-2 py-0.5 text-xs text-primary ring-accent"
+                        >
+                          Unarchive
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           </div>
         </>

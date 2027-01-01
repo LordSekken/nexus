@@ -501,7 +501,28 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
         </div>
       )}
 
-      {channel.type === "announcement" ? null : (
+      {channel.type === "thread" && channel.archived ? (
+        <div className="flex flex-wrap items-center justify-center gap-2 border-t border-[var(--c-divider)] px-4 py-3 text-sm text-muted" data-testid="thread-archived">
+          <span>This thread is archived. New messages are off.</span>
+          {canChannel(channel.id, "MANAGE_THREADS") && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await fetch(`/api/threads/${channel.id}/archive`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ archived: false }),
+                });
+                toast(res.ok ? "Thread unarchived" : "Could not unarchive the thread");
+                if (res.ok) await refresh();
+              }}
+              className="rounded bg-input px-3 py-1 text-xs text-primary ring-accent"
+            >
+              Unarchive
+            </button>
+          )}
+        </div>
+      ) : channel.type === "announcement" ? null : (
         <MessageInput
           key={channel.id}
           channelId={channel.id}

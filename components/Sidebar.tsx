@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useState , useRef } from "react";
 import type { DragEvent } from "react";
 import {
   AtSign,
@@ -36,6 +36,93 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [dragChannel, setDragChannel] = useState<string | null>(null);
   const { refresh } = useApp();
+  const longPressAt = useRef(0);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function startLongPress(fn: () => void) {
+    cancelLongPress();
+    longPressTimer.current = setTimeout(() => {
+      longPressAt.current = Date.now();
+      fn();
+    }, 550);
+  }
+  function cancelLongPress() {
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  }
+
+  async function setOverride(channelId: string, mode: "all" | "mentions" | "none") {
+    try {
+      const res = await fetch(`/api/channels/${channelId}/override`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      if (res.ok) {
+        toast(mode === "none" ? "Channel muted" : mode === "mentions" ? "Only @mentions will notify you" : "All messages notify you");
+        await refresh();
+      } else toast("Could not change notifications");
+    } catch {
+      toast("Network error");
+    }
+  }
+
+  function overrideItems(c: Channel): MenuItem[] {
+    const cur = boot.settings.channelOverrides?.[c.id] ?? "all";
+    return [
+      { label: `${cur === "all" ? "✓ " : ""}All messages`, onClick: () => void setOverride(c.id, "all") },
+      { label: `${cur === "mentions" ? "✓ " : ""}Only @mentions`, onClick: () => void setOverride(c.id, "mentions") },
+      { label: `${cur === "none" ? "✓ " : ""}Mute channel (none)`, onClick: () => void setOverride(c.id, "none") },
+    ];
+  }
+
+  function channelSiblings(c: Channel): Channel[] {
+    return boot.channels
+      .filter((x) => x.guildId === c.guildId && x.type !== "thread" && (x.categoryId ?? null) === (c.categoryId ?? null))
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  }
+
+  async function moveChannel(c: Channel, dir: -1 | 1) {
+    if (!c.guildId) return;
+    const sibs = channelSiblings(c);
+    const i = sibs.findIndex((x) => x.id === c.id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= sibs.length) return;
+    const ids = sibs.map((x) => x.id);
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    const res = await fetch(`/api/guilds/${c.guildId}/channel-order`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channelIds: ids }),
+    });
+    if (res.ok) await refresh();
+    else toast("Could not move the channel");
+  }
+
+  function openDmMenu(c: Channel, x: number, y: number) {
+    const items: MenuItem[] = [
+      ...overrideItems(c),
+      {
+        label: "Close DM",
+        dividerBefore: true,
+        onClick: async () => {
+          const res = await fetch("/api/dm/close", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ channelId: c.id }),
+          });
+          if (res.ok) {
+            toast("DM closed. A new message will open it again.");
+            if (c.id === activeChannelId) selectGuild(null);
+            await refresh();
+          } else toast("Could not close the DM");
+        },
+      },
+    ];
+    openMenu({ x, y, items });
+  }
   const muted = voice.muted;
   const deafened = voice.deafened;
   const me = boot.members.find((m) => m.id === boot.me);
@@ -103,11 +190,21 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
         <button
           type="button"
           {...dragProps(c, categoryId, siblings)}
-          onClick={() => onSelectChannel(c.id)}
+          onClick={() => {
+            if (Date.now() - longPressAt.current < 700) return;
+            onSelectChannel(c.id);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             openChannelMenu(c, e.clientX, e.clientY);
           }}
+          onTouchStart={(e) => {
+            const t = e.touches[0];
+            startLongPress(() => openChannelMenu(c, t.clientX, t.clientY));
+          }}
+          onTouchEnd={cancelLongPress}
+          onTouchMove={cancelLongPress}
+          onTouchCancel={cancelLongPress}
           aria-current={active ? "page" : undefined}
           aria-label={`${c.type === "voice" ? "Voice" : c.type === "thread" ? "Thread" : "Text"} channel ${c.name}`}
           data-channel-id={c.id}
@@ -178,6 +275,13 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
         },
       },
     ];
+    if (c.type !== "thread") items.push(...overrideItems(c));
+    if (c.guildId && c.type !== "thread") {
+      const sibs = channelSiblings(c);
+      const idx = sibs.findIndex((x) => x.id === c.id);
+      if (canGuild("MANAGE_CHANNELS") && idx > 0) items.push({ label: "Move Up", dividerBefore: false, onClick: () => void moveChannel(c, -1) });
+      if (canGuild("MANAGE_CHANNELS") && idx >= 0 && idx < sibs.length - 1) items.push({ label: "Move Down", onClick: () => void moveChannel(c, 1) });
+    }
     if (c.guildId) {
       items.push({
         label: "Invite People",
@@ -324,7 +428,21 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => onSelectChannel(c.id)}
+                  onClick={() => {
+                    if (Date.now() - longPressAt.current < 700) return;
+                    onSelectChannel(c.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openDmMenu(c, e.clientX, e.clientY);
+                  }}
+                  onTouchStart={(e) => {
+                    const t = e.touches[0];
+                    startLongPress(() => openDmMenu(c, t.clientX, t.clientY));
+                  }}
+                  onTouchEnd={cancelLongPress}
+                  onTouchMove={cancelLongPress}
+                  onTouchCancel={cancelLongPress}
                   aria-current={active ? "page" : undefined}
                   className={`group flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[15px] ring-accent ${
                     active ? "bg-selected text-header" : "text-muted hover-row hover:text-primary"
