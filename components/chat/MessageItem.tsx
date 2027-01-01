@@ -42,6 +42,10 @@ export default function MessageItem({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.text);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [floatBox, setFloatBox] = useState<"forward" | "report" | null>(null);
+  const [reportReason, setReportReason] = useState("spam");
+  const [reportDetail, setReportDetail] = useState("");
+  const [forwardTarget, setForwardTarget] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLTextAreaElement>(null);
   const mine = message.authorId === meId;
@@ -96,6 +100,53 @@ export default function MessageItem({
     setEditing(false);
   }
 
+  async function interact(customId: string, values?: Record<string, string>) {
+    try {
+      const res = await fetch("/api/interactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId: message.id, customId, values }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        toast(d.error ?? "The bot did not accept that action");
+      }
+    } catch {
+      toast("Network error");
+    }
+  }
+
+  async function submitReport() {
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetType: "message", targetId: message.id, reason: reportReason, detail: reportDetail }),
+      });
+      const d = await res.json().catch(() => ({}));
+      toast(res.ok ? "Report sent to the moderators" : d.error ?? "Could not send report");
+      if (res.ok) setFloatBox(null);
+    } catch {
+      toast("Network error");
+    }
+  }
+
+  async function submitForward() {
+    if (!forwardTarget) return;
+    try {
+      const res = await fetch(`/api/messages/${message.id}/forward`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId: forwardTarget }),
+      });
+      const d = await res.json().catch(() => ({}));
+      toast(res.ok ? "Message forwarded" : d.error ?? "Could not forward");
+      if (res.ok) setFloatBox(null);
+    } catch {
+      toast("Network error");
+    }
+  }
+
   function openMessageMenu(x: number, y: number) {
     const items = [
       { label: "Reply", icon: <Reply size={15} />, onClick: () => onReply(message) },
@@ -122,6 +173,23 @@ export default function MessageItem({
             { label: "Delete Message", icon: <Trash size={15} />, danger: true, onClick: () => setConfirmDelete(true) },
           ]
         : []),
+      {
+        label: "Forward Message",
+        onClick: () => {
+          setForwardTarget("");
+          setFloatBox("forward");
+        },
+        dividerBefore: true,
+      },
+      {
+        label: "Report Message",
+        danger: true,
+        onClick: () => {
+          setReportReason("spam");
+          setReportDetail("");
+          setFloatBox("report");
+        },
+      },
       {
         label: "Copy Text",
         onClick: () => {
@@ -343,6 +411,103 @@ export default function MessageItem({
           </div>
         )}
 
+        {message.forwardedFrom && (
+          <p className="mb-0.5 text-[11px] text-muted">
+            Forwarded from #{message.forwardedFrom.channelName} · {message.forwardedFrom.authorName}
+          </p>
+        )}
+        {message.stickerId && (() => {
+          const st = boot.stickers.find((s) => s.id === message.stickerId);
+          return st ? (
+            <div className="mt-1 inline-flex flex-col items-center rounded-xl border border-[var(--c-divider)] bg-[var(--c-side)] px-4 py-3" data-testid="message-sticker">
+              <span className="text-5xl">{st.emoji}</span>
+              <span className="mt-1 text-xs text-muted">{st.name}</span>
+            </div>
+          ) : null;
+        })()}
+        {message.components && message.components.length > 0 && (
+          <div className="mt-1.5 flex flex-col gap-1" data-testid="message-components">
+            <div className="flex flex-wrap gap-1">
+              {message.components.filter((c) => c.type === "button").map((c) => {
+                const btn = c as Extract<NonNullable<MessageView["components"]>[number], { type: "button" }>;
+                const cls =
+                  btn.style === "primary"
+                    ? "bg-accent text-white"
+                    : btn.style === "success"
+                      ? "bg-[var(--c-online)] text-white"
+                      : btn.style === "danger"
+                        ? "bg-danger text-white"
+                        : "bg-[var(--c-side)] text-primary";
+                return (
+                  <button
+                    key={btn.custom_id}
+                    type="button"
+                    disabled={btn.disabled}
+                    onClick={() => void interact(btn.custom_id)}
+                    data-component-id={btn.custom_id}
+                    className={`rounded-lg px-3 py-1 text-sm font-medium ring-accent disabled:opacity-40 ${cls}`}
+                  >
+                    {btn.label}
+                  </button>
+                );
+              })}
+            </div>
+            {message.components.filter((c) => c.type === "select").map((c) => {
+              const sel = c as Extract<NonNullable<MessageView["components"]>[number], { type: "select" }>;
+              return (
+                <select
+                  key={sel.custom_id}
+                  aria-label={sel.placeholder ?? "Choose an option"}
+                  data-component-id={sel.custom_id}
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) void interact(sel.custom_id, { value: e.target.value });
+                  }}
+                  className="max-w-xs rounded-lg border border-[var(--c-divider)] bg-input px-2 py-1.5 text-sm text-primary ring-accent"
+                >
+                  <option value="">{sel.placeholder ?? "Choose an option"}</option>
+                  {sel.options.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              );
+            })}
+          </div>
+        )}
+        {floatBox === "report" && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--c-divider)] surface-float px-3 py-2 text-sm animate-pop" data-testid="report-box">
+            <select value={reportReason} onChange={(e) => setReportReason(e.target.value)} aria-label="Report reason" className="rounded bg-input px-2 py-1 text-sm">
+              <option value="spam">Spam</option>
+              <option value="harassment">Harassment</option>
+              <option value="inappropriate">Inappropriate</option>
+              <option value="impersonation">Impersonation</option>
+              <option value="other">Other</option>
+            </select>
+            <input value={reportDetail} onChange={(e) => setReportDetail(e.target.value)} placeholder="What is wrong? (optional)" aria-label="Report detail" className="min-w-0 flex-1 rounded bg-input px-2 py-1 text-sm" />
+            <button type="button" onClick={() => void submitReport()} className="rounded bg-danger px-2 py-1 text-xs font-medium">Send report</button>
+            <button type="button" onClick={() => setFloatBox(null)} className="rounded px-2 py-1 text-xs text-muted">Cancel</button>
+          </div>
+        )}
+        {floatBox === "forward" && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--c-divider)] surface-float px-3 py-2 text-sm animate-pop" data-testid="forward-box">
+            <span>Forward to</span>
+            <select value={forwardTarget} onChange={(e) => setForwardTarget(e.target.value)} aria-label="Forward target channel" className="rounded bg-input px-2 py-1 text-sm">
+              <option value="">Choose a channel</option>
+              {boot.channels
+                .filter((c) => c.type !== "thread" && (c.type === "text" || c.type === "announcement" || c.type === "voice") && c.id !== message.channelId && canChannel(c.id, "SEND_MESSAGES"))
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.guildId ? "#" : "@"}
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+            <button type="button" onClick={() => void submitForward()} disabled={!forwardTarget} className="rounded bg-accent px-2 py-1 text-xs font-medium text-white disabled:opacity-40">Forward</button>
+            <button type="button" onClick={() => setFloatBox(null)} className="rounded px-2 py-1 text-xs text-muted">Cancel</button>
+          </div>
+        )}
         {confirmDelete && (
           <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--c-divider)] surface-float px-3 py-2 text-sm text-primary animate-pop">
             <span>Delete this message?</span>

@@ -66,6 +66,9 @@ export function defaultSettings(): UserSettings {
     email: "zac@nexus.local",
     status: "online",
     customStatus: "",
+    channelOverrides: {},
+    blocked: [],
+    hiddenDms: [],
   };
 }
 
@@ -409,6 +412,9 @@ export function seed(): Store {
     sessions: [],
     automod,
     timeouts: [],
+    reports: [],
+    interactions: [],
+    screeningAccepted: {},
     events: [
       {
         id: "ev-1",

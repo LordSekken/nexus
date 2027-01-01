@@ -13,6 +13,42 @@ export type Member = {
   createdAt?: string;
 };
 
+export type MessageComponent =
+  | { type: "button"; custom_id: string; label: string; style?: "primary" | "secondary" | "success" | "danger"; disabled?: boolean }
+  | { type: "select"; custom_id: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }> };
+
+export type BotModalInput = { custom_id: string; label: string; placeholder?: string; required?: boolean };
+export type BotModal = { title: string; custom_id: string; inputs: BotModalInput[] };
+
+export type Interaction = {
+  id: string;
+  type: "component" | "modal_submit";
+  customId: string;
+  messageId: string;
+  channelId: string;
+  guildId: string | null;
+  userId: string;
+  values?: Record<string, string>;
+  createdAt: string;
+  answered?: boolean;
+};
+
+export type Report = {
+  id: string;
+  guildId: string;
+  reporterId: string;
+  targetType: "message" | "member";
+  targetId: string;
+  messageId?: string;
+  channelId?: string;
+  reason: string;
+  detail: string;
+  status: "open" | "resolved" | "dismissed";
+  createdAt: string;
+  resolvedBy?: string;
+  resolution?: string;
+};
+
 export type Reaction = {
   emoji: string;
   users: string[];
@@ -54,6 +90,12 @@ export type Message = {
   embeds: Embed[];
   mentions: string[];
   webhookId?: string;
+  /** Bot components (buttons / select menus). */
+  components?: MessageComponent[];
+  /** Sticker sent with (or instead of) text. */
+  stickerId?: string;
+  /** Set when this message was forwarded from another channel. */
+  forwardedFrom?: { channelId: string; channelName: string; authorName: string; ts: string };
 };
 
 export type ChannelType = "text" | "voice" | "announcement" | "thread" | "dm" | "group-dm";
@@ -73,6 +115,8 @@ export type Channel = {
   nsfw?: boolean;
   ownerId?: string; // thread owner / group DM owner
   members?: string[]; // legacy: unread is now tracked in readStates
+  archived?: boolean;
+  archivedAt?: string;
   unread?: number; // legacy field, kept for compatibility
 };
 
@@ -117,6 +161,8 @@ export type Guild = {
   ownerId: string;
   description: string;
   createdAt: string;
+  /** New-member screening: rules a new member must accept before posting. */
+  screening?: { enabled: boolean; rules: string[] };
   /** Listed in Server Discovery. */
   discoverable?: boolean;
   tags?: string[];
@@ -284,6 +330,12 @@ export type UserSettings = {
   customStatus: string;
   /** Per-user server rail order (guild ids). */
   guildOrder?: string[];
+  /** Per-channel notification mode: all (default) / mentions / none (muted). */
+  channelOverrides?: Record<string, "all" | "mentions" | "none">;
+  /** Member ids this user blocked. */
+  blocked?: string[];
+  /** DM channel ids this user closed. */
+  hiddenDms?: string[];
 };
 
 export type SlashCommand = {
@@ -344,6 +396,10 @@ export type Store = {
   automod: Record<string, AutoModConfig>;
   timeouts: Timeout[];
   events: ScheduledEvent[];
+  reports: Report[];
+  interactions: Interaction[];
+  /** guildId -> member ids that accepted the server rules. */
+  screeningAccepted: Record<string, string[]>;
   nextId: number;
 };
 
@@ -370,6 +426,7 @@ export type Bootstrap = {
   automod: Record<string, AutoModConfig>;
   timeouts: Timeout[];
   events: ScheduledEvent[];
+  screening: Record<string, { enabled: boolean; rules: string[]; accepted: boolean }>;
   mentionsByChannel: Record<string, number>;
   unreadByChannel: Record<string, number>;
   myGuildIds: string[];

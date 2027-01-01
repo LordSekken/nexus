@@ -13,9 +13,11 @@ import type {
   Embed,
   FriendRequest,
   Guild,
+  Interaction,
   Invite,
   Member,
   Message,
+  MessageComponent,
   MessageView,
   Notification,
   ScheduledEvent,
@@ -23,6 +25,7 @@ import type {
   PermissionOverwrite,
   Presence,
   ReadState,
+  Report,
   Role,
   SlashCommand,
   Sticker,
@@ -121,6 +124,10 @@ function migrateAuth(s: Store): void {
   if (!s.automod || typeof s.automod !== "object") s.automod = {};
   if (!Array.isArray(s.timeouts)) s.timeouts = [];
   if (!Array.isArray(s.events)) s.events = [];
+  if (!Array.isArray(s.reports)) s.reports = [];
+  if (!Array.isArray(s.interactions)) s.interactions = [];
+  if (!s.screeningAccepted || typeof s.screeningAccepted !== "object") s.screeningAccepted = {};
+  for (const guild of s.guilds) if (!guild.screening) guild.screening = { enabled: false, rules: [] };
   for (const guild of s.guilds) {
     if (!s.automod[guild.id]) s.automod[guild.id] = defaultAutoMod();
   }
@@ -475,6 +482,7 @@ export function getMentionMap(s: Store, memberId: string): Record<string, number
     const state = states[ch.id];
     const last = state?.lastReadTs ?? "1970-01-01T00:00:00.000Z";
     let count = 0;
+    if (s.settings[memberId]?.channelOverrides?.[ch.id] === "none") { out[ch.id] = 0; continue; }
     for (const m of s.messages) {
       if (m.channelId !== ch.id) continue;
       if (m.authorId === memberId) continue;
@@ -495,10 +503,18 @@ export function getUnreadMap(s: Store, memberId: string): Record<string, number>
     const state = states[ch.id];
     const last = state?.lastReadTs ?? "1970-01-01T00:00:00.000Z";
     let count = 0;
-    for (const m of s.messages) {
-      if (m.channelId !== ch.id) continue;
-      if (m.authorId === memberId) continue;
-      if (m.ts > last) count++;
+    const mode = s.settings[memberId]?.channelOverrides?.[ch.id];
+    if (mode !== "none") {
+      for (const m of s.messages) {
+        if (m.channelId !== ch.id) continue;
+        if (m.authorId === memberId) continue;
+        if (m.ts <= last) continue;
+        if (mode === "mentions") {
+          const mentioned = ch.guildId === null || m.mentions.includes(memberId) || m.mentions.includes("everyone");
+          if (!mentioned) continue;
+        }
+        count++;
+      }
     }
     out[ch.id] = count;
   }
@@ -520,7 +536,8 @@ export function getBootstrap(viewerId = ME) {
   const channelPermissions: Record<string, string[]> = {};
   for (const ch of s.channels) {
     if (!ch.guildId) {
-      channelPermissions[ch.id] = (ch.recipientIds ?? []).includes(userId) ? [...PERMISSION_KEYS] : [];
+      const hidden = (settings.hiddenDms ?? []).includes(ch.id);
+      channelPermissions[ch.id] = (ch.recipientIds ?? []).includes(userId) && !hidden ? [...PERMISSION_KEYS] : [];
     } else if (isGuildMember(s, ch.guildId, userId)) {
       channelPermissions[ch.id] = PERMISSION_KEYS.filter((k) => tracePermission(s, userId, ch.id, k).effective);
     } else {
@@ -556,6 +573,16 @@ export function getBootstrap(viewerId = ME) {
     unreadByChannel: getUnreadMap(s, userId),
     mentionsByChannel: getMentionMap(s, userId),
     events: s.events ?? [],
+    screening: Object.fromEntries(
+      s.guilds.map((g0) => [
+        g0.id,
+        {
+          enabled: !!g0.screening?.enabled,
+          rules: g0.screening?.rules ?? [],
+          accepted: !g0.screening?.enabled || (s.screeningAccepted[g0.id] ?? []).includes(userId),
+        },
+      ]),
+    ),
     myGuildIds: s.guilds.filter((g0) => isGuildMember(s, g0.id, userId)).map((g0) => g0.id),
     guildPermissions,
     channelPermissions,
@@ -569,8 +596,9 @@ export function getBootstrap(viewerId = ME) {
 
 export function getMessages(channelId: string, viewerId = ME): MessageView[] {
   const s = getStore();
+  const blocked = s.settings[viewerId]?.blocked ?? [];
   return s.messages
-    .filter((m) => m.channelId === channelId)
+    .filter((m) => m.channelId === channelId && !blocked.includes(m.authorId))
     .sort((a, b) => a.ts.localeCompare(b.ts))
     .map((m) => viewMessage(m, viewerId));
 }
@@ -587,6 +615,9 @@ export type AddMessageInput = {
   replyToId?: string;
   attachments?: unknown;
   webhookId?: string;
+  components?: unknown;
+  stickerId?: string;
+  forwardedFrom?: Message["forwardedFrom"];
   /** Skip permission checks (used by webhook execution after its own check). */
   trusted?: boolean;
 };
@@ -598,13 +629,31 @@ export function addMessage(input: AddMessageInput): Message {
     // Voice channels also have a text chat (shown under the call panel).
     requireChannelPerm(s, input.channelId, input.authorId, "SEND_MESSAGES");
   }
+  if (ch.type === "thread" && ch.archived) throw new ApiError(403, "This thread is archived");
   const text = (input.text ?? "").trim().slice(0, 4000);
   if (!input.trusted && ch.guildId) {
+    if (needsScreening(s, ch.guildId, input.authorId)) throw new ApiError(403, "Accept the server rules before posting");
     requireNotTimedOut(s, ch.guildId, input.authorId);
     runAutoMod(s, ch, input.authorId, text);
   }
+  if (!input.trusted && ch.guildId === null) {
+    // Direct messages: a blocked user cannot write to the person who blocked them.
+    const blockedBy = (ch.recipientIds ?? []).filter(
+      (uid) => uid !== input.authorId && (s.settings[uid]?.blocked ?? []).includes(input.authorId),
+    );
+    if (blockedBy.length > 0) throw new ApiError(403, "You cannot message this user");
+  }
   const attachments = normalizeAttachments(input.attachments);
-  if (!text && attachments.length === 0) throw new ApiError(400, "Message text or an attachment is required");
+  const components = input.components !== undefined ? normalizeComponents(input.components) : undefined;
+  let stickerId: string | undefined;
+  if (input.stickerId) {
+    const stk = s.stickers.find((x) => x.id === input.stickerId);
+    if (!stk || (ch.guildId && stk.guildId !== ch.guildId)) throw new ApiError(400, "Sticker not found in this server");
+    stickerId = stk.id;
+  }
+  if (!text && attachments.length === 0 && !stickerId && !(components && components.length > 0)) {
+    throw new ApiError(400, "Message text or an attachment is required");
+  }
   if (attachments.length > 0 && !input.trusted) {
     requireChannelPerm(s, input.channelId, input.authorId, "ATTACH_FILES");
   }
@@ -646,8 +695,18 @@ export function addMessage(input: AddMessageInput): Message {
     embeds,
     mentions,
     webhookId: input.webhookId,
+    components: components && components.length ? components : undefined,
+    stickerId,
+    forwardedFrom: input.forwardedFrom,
   };
   s.messages.push(msg);
+  // A new DM message reopens the DM for its recipients.
+  if (ch.guildId === null) {
+    for (const uid of ch.recipientIds ?? []) {
+      const stg = s.settings[uid];
+      if (stg?.hiddenDms?.includes(ch.id)) stg.hiddenDms = stg.hiddenDms.filter((x) => x !== ch.id);
+    }
+  }
   const notifStart = s.notifications.length;
   // Notifications for mentioned users, DM recipients and reply targets
   for (const uid of mentions) {
@@ -691,6 +750,11 @@ export function addMessage(input: AddMessageInput): Message {
       read: false,
     });
   }
+  // Respect per-channel mute: muted channels do not create notifications.
+  if (ch.guildId !== null) {
+    const muted = new Set(guildMemberIds(s, ch.guildId).filter((uid) => s.settings[uid]?.channelOverrides?.[ch.id] === "none"));
+    if (muted.size) s.notifications = s.notifications.filter((n, idx) => idx < notifStart || n.channelId !== ch.id || !muted.has(n.userId));
+  }
   for (const n of s.notifications.slice(notifStart)) publish({ type: "notification", to: [n.userId], data: n });
   // Sender's own mention flag stays cleared for this channel when they post.
   const selfState = s.readStates[input.authorId]?.[ch.id];
@@ -701,19 +765,25 @@ export function addMessage(input: AddMessageInput): Message {
   return msg;
 }
 
-export function editMessage(messageId: string, text: string, editorId: string): Message {
+export function editMessage(messageId: string, text: string, editorId: string, components?: unknown): Message {
   const s = getStore();
   const msg = s.messages.find((m) => m.id === messageId);
   if (!msg) throw new ApiError(404, "Message not found");
   const ch = requireChannel(s, msg.channelId);
   const canManage = !!ch.guildId && guildPermission(s, ch.guildId, editorId, "MANAGE_MESSAGES");
   if (msg.authorId !== editorId && !canManage) throw new ApiError(403, "You can only edit your own messages");
-  const clean = text.trim().slice(0, 4000);
-  if (!clean) throw new ApiError(400, "Message text is required");
-  msg.text = clean;
+  const clean = (text ?? "").trim().slice(0, 4000);
+  if (!clean && components === undefined) throw new ApiError(400, "Message text is required");
+  if (clean) {
+    msg.text = clean;
+    msg.mentions = parseMentions(s, clean);
+    msg.embeds = ch.guildId === null || tracePermission(s, editorId, ch.id, "EMBED_LINKS").effective ? buildEmbeds(clean) : [];
+  }
+  if (components !== undefined) {
+    if (msg.authorId !== editorId || !getMember(s, editorId)?.bot) throw new ApiError(403, "Only the bot that sent this message can change its components");
+    msg.components = normalizeComponents(components);
+  }
   msg.editedAt = new Date().toISOString();
-  msg.mentions = parseMentions(s, clean);
-  msg.embeds = ch.guildId === null || tracePermission(s, editorId, ch.id, "EMBED_LINKS").effective ? buildEmbeds(clean) : [];
   persist(s);
   publish({ type: "message.update", guildId: ch.guildId, channelId: ch.id, data: { message: msg } });
   return msg;
@@ -739,8 +809,10 @@ export function toggleReaction(messageId: string, emoji: string, userId = ME): M
   const msg = s.messages.find((m) => m.id === messageId);
   if (!msg) throw new ApiError(404, "Message not found");
   const ch = requireChannel(s, msg.channelId);
+  if (ch.type === "thread" && ch.archived) throw new ApiError(403, "This thread is archived");
   if (ch.guildId) {
     requireChannelPerm(s, ch.id, userId, "ADD_REACTIONS");
+    if (needsScreening(s, ch.guildId, userId)) throw new ApiError(403, "Accept the server rules before posting");
     requireNotTimedOut(s, ch.guildId, userId);
   } else if (!canAccessChannel(s, userId, ch.id)) throw new ApiError(403, "You cannot view this channel");
   const clean = emoji.slice(0, 32);
@@ -1595,9 +1667,20 @@ export function createDm(memberId: string, userId = ME): Channel {
   const s = getStore();
   const member = getMember(s, memberId);
   if (!member || memberId === userId) throw new ApiError(404, "Member not found");
+  if ((s.settings[userId]?.blocked ?? []).includes(memberId) || (s.settings[memberId]?.blocked ?? []).includes(userId)) {
+    throw new ApiError(403, "You cannot message this user");
+  }
   const id = `dm-${member.id}`;
   const existing = s.channels.find((c) => c.id === id);
-  if (existing) return existing;
+  if (existing) {
+    const stg = getSettings(s, userId);
+    if (stg.hiddenDms?.includes(existing.id)) {
+      stg.hiddenDms = stg.hiddenDms.filter((x) => x !== existing.id);
+      persist(s);
+      publish({ type: "settings.update", to: [userId] });
+    }
+    return existing;
+  }
   const channel: Channel = {
     id,
     guildId: null,
@@ -1697,6 +1780,7 @@ export function searchMessages(filtersOrQuery: string | SearchFilters, viewerId 
     .filter((m) => (f.after ? m.ts > f.after : true))
     .filter((m) => (f.pinned !== undefined ? !!m.pinned === f.pinned : true))
     .filter((m) => (f.mentions ? m.mentions.includes(f.mentions) : true))
+    .filter((m) => !(s.settings[viewerId]?.blocked ?? []).includes(m.authorId))
     .sort((a, b) => b.ts.localeCompare(a.ts))
     .slice(0, Math.min(100, f.limit ?? 25))
     .map((m) => {
@@ -2169,4 +2253,378 @@ export function joinDiscoverable(guildId: string, memberId = ME): { guild: Guild
 export { isGuildMember, hoursAgo, guildPermission, hasPermission };
 export function clearUnread(channelId: string): void {
   markRead(channelId, ME);
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Reports, member screening, bot interactions, misc                   */
+/* ------------------------------------------------------------------ */
+
+export function needsScreening(s: Store, guildId: string, userId: string): boolean {
+  const guild = s.guilds.find((x) => x.id === guildId);
+  if (!guild?.screening?.enabled) return false;
+  if (!isGuildMember(s, guildId, userId)) return false;
+  return !(s.screeningAccepted[guildId] ?? []).includes(userId);
+}
+
+export function setScreening(guildId: string, patch: { enabled?: boolean; rules?: unknown }, actorId = ME) {
+  const s = getStore();
+  const guild = requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  const cur = guild.screening ?? { enabled: false, rules: [] };
+  const rules = Array.isArray(patch.rules)
+    ? patch.rules.map((r) => String(r).trim().slice(0, 200)).filter(Boolean).slice(0, 20)
+    : cur.rules;
+  const enabled = patch.enabled !== undefined ? !!patch.enabled : cur.enabled;
+  if (enabled && rules.length === 0) throw new ApiError(400, "Add at least one rule before turning screening on");
+  guild.screening = { enabled, rules };
+  if (enabled) {
+    // Existing members are grandfathered in. Only new members must accept.
+    s.screeningAccepted[guildId] = [...new Set([...(s.screeningAccepted[guildId] ?? []), ...guildMemberIds(s, guildId)])];
+  }
+  addAudit(s, guildId, actorId, "SCREENING_UPDATE", "Member Screening", enabled ? `On · ${rules.length} rule(s)` : "Off");
+  persist(s);
+  publish({ type: "guild.update", guildId });
+  return guild.screening;
+}
+
+export function acceptScreening(guildId: string, userId = ME) {
+  const s = getStore();
+  const guild = requireGuild(s, guildId);
+  if (!isGuildMember(s, guildId, userId)) throw new ApiError(403, "You are not a member of this server");
+  if (!guild.screening?.enabled) throw new ApiError(400, "This server has no screening rules");
+  s.screeningAccepted[guildId] = [...new Set([...(s.screeningAccepted[guildId] ?? []), userId])];
+  persist(s);
+  publish({ type: "guild.update", guildId });
+  return { accepted: true };
+}
+
+const REPORT_REASONS = ["spam", "harassment", "inappropriate", "impersonation", "other"];
+
+export function createReport(
+  input: { guildId?: string; targetType?: string; targetId?: string; messageId?: string; reason?: string; detail?: string },
+  actorId = ME,
+): Report {
+  const s = getStore();
+  const targetType = input.targetType === "member" ? "member" : input.targetType === "message" ? "message" : null;
+  if (!targetType || !input.targetId) throw new ApiError(400, "targetType and targetId are required");
+  let guildId = input.guildId ?? "";
+  let messageId: string | undefined;
+  let channelId: string | undefined;
+  let targetId = input.targetId;
+  if (targetType === "message") {
+    const msg = s.messages.find((m) => m.id === targetId);
+    if (!msg) throw new ApiError(404, "Message not found");
+    const ch = requireChannel(s, msg.channelId);
+    if (!ch.guildId) throw new ApiError(400, "Only server messages can be reported");
+    if (!canAccessChannel(s, actorId, ch.id)) throw new ApiError(403, "You cannot view this channel");
+    guildId = ch.guildId;
+    messageId = msg.id;
+    channelId = ch.id;
+    targetId = msg.authorId;
+  } else {
+    if (!guildId) throw new ApiError(400, "guildId is required to report a member");
+    const guild = requireGuild(s, guildId);
+    if (!isGuildMember(s, guildId, actorId)) throw new ApiError(403, "You are not a member of this server");
+    if (!isGuildMember(s, guildId, targetId)) throw new ApiError(404, "Member not found in this server");
+  }
+  if (targetId === actorId) throw new ApiError(400, "You cannot report yourself");
+  const open = s.reports.find((r) => r.guildId === guildId && r.reporterId === actorId && r.targetId === targetId && r.messageId === messageId && r.status === "open");
+  if (open) return open;
+  const report: Report = {
+    id: nextId(s, "rep"),
+    guildId,
+    reporterId: actorId,
+    targetType,
+    targetId,
+    messageId,
+    channelId,
+    reason: REPORT_REASONS.includes(input.reason ?? "") ? input.reason! : "other",
+    detail: (input.detail ?? "").trim().slice(0, 500),
+    status: "open",
+    createdAt: new Date().toISOString(),
+  };
+  s.reports.push(report);
+  addAudit(s, guildId, actorId, "REPORT_CREATE", getMember(s, targetId)?.name ?? targetId, `${report.reason}${report.detail ? ` · ${report.detail}` : ""}`);
+  persist(s);
+  publish({ type: "report.update", guildId });
+  return report;
+}
+
+export function listReports(guildId: string, actorId = ME): Report[] {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MODERATE_MEMBERS");
+  return s.reports
+    .filter((r) => r.guildId === guildId)
+    .sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || b.createdAt.localeCompare(a.createdAt));
+}
+
+export function resolveReport(
+  reportId: string,
+  action: string,
+  opts: { minutes?: number; note?: string } = {},
+  actorId = ME,
+): Report {
+  const s = getStore();
+  const report = s.reports.find((r) => r.id === reportId);
+  if (!report) throw new ApiError(404, "Report not found");
+  requireGuildPerm(s, report.guildId, actorId, "MODERATE_MEMBERS");
+  if (report.status !== "open") throw new ApiError(400, "This report is already closed");
+  const note = (opts.note ?? "").trim().slice(0, 300);
+  const guild = requireGuild(s, report.guildId);
+  const targetName = getMember(s, report.targetId)?.name ?? report.targetId;
+  if (!["dismiss", "warn", "timeout", "kick", "ban"].includes(action)) throw new ApiError(400, "action must be dismiss, warn, timeout, kick or ban");
+  const mins = Math.max(1, Math.min(10080, Math.round(opts.minutes ?? 10)));
+  if (action === "dismiss") {
+    report.status = "dismissed";
+    report.resolution = "dismiss";
+    addAudit(s, report.guildId, actorId, "REPORT_DISMISS", targetName, note || undefined);
+  } else if (action === "warn") {
+    addAudit(s, report.guildId, actorId, "REPORT_WARN", targetName, note || undefined);
+    const n: Notification = {
+      id: nextId(s, "n"),
+      userId: report.targetId,
+      channelId: "",
+      messageId: "",
+      kind: "dm",
+      text: `A moderator warned you in ${guild.name}${note ? `: ${note}` : ""}`,
+      ts: new Date().toISOString(),
+      read: false,
+    };
+    s.notifications.push(n);
+    publish({ type: "notification", to: [n.userId], data: n });
+    report.status = "resolved";
+    report.resolution = "warn";
+  } else if (action === "timeout") {
+    timeoutMember(report.guildId, report.targetId, mins, note || "Report action", actorId);
+    report.status = "resolved";
+    report.resolution = `timeout ${mins}m`;
+  } else if (action === "kick") {
+    kickMember(report.guildId, report.targetId, note || "Report action", actorId);
+    report.status = "resolved";
+    report.resolution = "kick";
+  } else {
+    banMember(report.guildId, report.targetId, note || "Report action", actorId);
+    report.status = "resolved";
+    report.resolution = "ban";
+  }
+  report.resolvedBy = actorId;
+  persist(s);
+  publish({ type: "report.update", guildId: report.guildId });
+  return report;
+}
+
+export function normalizeComponents(input: unknown): MessageComponent[] {
+  if (!Array.isArray(input)) throw new ApiError(400, "components must be a list");
+  if (input.length > 5) throw new ApiError(400, "A message can have at most 5 components");
+  const out: MessageComponent[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") throw new ApiError(400, "Invalid component");
+    const c = raw as Record<string, unknown>;
+    const id = typeof c.custom_id === "string" ? c.custom_id.trim().slice(0, 100) : "";
+    if (!id) throw new ApiError(400, "Each component needs a custom_id");
+    if (c.type === "button") {
+      const label = typeof c.label === "string" ? c.label.trim().slice(0, 80) : "";
+      if (!label) throw new ApiError(400, "Button needs a label");
+      const style = ["primary", "secondary", "success", "danger"].includes(String(c.style)) ? (c.style as "primary" | "secondary" | "success" | "danger") : "secondary";
+      out.push({ type: "button", custom_id: id, label, style, disabled: c.disabled === true });
+    } else if (c.type === "select") {
+      if (!Array.isArray(c.options) || c.options.length === 0 || c.options.length > 25) throw new ApiError(400, "Select needs 1 to 25 options");
+      const options = c.options.map((o: unknown) => {
+        const oo = (o ?? {}) as Record<string, unknown>;
+        const label = typeof oo.label === "string" ? oo.label.trim().slice(0, 80) : "";
+        const value = typeof oo.value === "string" ? oo.value.trim().slice(0, 80) : "";
+        if (!label || !value) throw new ApiError(400, "Each select option needs a label and a value");
+        return { label, value, description: typeof oo.description === "string" ? oo.description.slice(0, 100) : undefined };
+      });
+      out.push({ type: "select", custom_id: id, placeholder: typeof c.placeholder === "string" ? c.placeholder.slice(0, 100) : undefined, options });
+    } else {
+      throw new ApiError(400, "Component type must be button or select");
+    }
+  }
+  return out;
+}
+
+export function createInteraction(
+  input: { messageId?: string; customId?: string; values?: Record<string, string>; modal?: boolean },
+  userId = ME,
+): Interaction {
+  const s = getStore();
+  if (!input.messageId || !input.customId) throw new ApiError(400, "messageId and customId are required");
+  const msg = s.messages.find((m) => m.id === input.messageId);
+  if (!msg) throw new ApiError(404, "Message not found");
+  const ch = requireChannel(s, msg.channelId);
+  requireChannelAccess(s, ch.id, userId);
+  const author = getMember(s, msg.authorId);
+  if (!author?.bot) throw new ApiError(400, "This message has no bot to receive interactions");
+  const type = input.modal ? "modal_submit" : "component";
+  if (type === "component" && !(msg.components ?? []).some((c) => c.custom_id === input.customId)) {
+    throw new ApiError(404, "Component not found on this message");
+  }
+  const values = input.values && typeof input.values === "object" ? input.values : undefined;
+  const interaction: Interaction = {
+    id: nextId(s, "int"),
+    type,
+    customId: input.customId,
+    messageId: msg.id,
+    channelId: ch.id,
+    guildId: ch.guildId,
+    userId,
+    values,
+    createdAt: new Date().toISOString(),
+  };
+  s.interactions.push(interaction);
+  if (s.interactions.length > 200) s.interactions = s.interactions.slice(-200);
+  persist(s);
+  publish({
+    type: "interaction.create",
+    to: [msg.authorId],
+    guildId: ch.guildId,
+    channelId: ch.id,
+    data: {
+      id: interaction.id,
+      type: interaction.type,
+      custom_id: interaction.customId,
+      message_id: interaction.messageId,
+      channel_id: interaction.channelId,
+      guild_id: interaction.guildId,
+      user_id: interaction.userId,
+      values: interaction.values,
+      created_at: interaction.createdAt,
+    },
+  });
+  return interaction;
+}
+
+export function interactionCallback(interactionId: string, actorId: string, body: Record<string, unknown>) {
+  const s = getStore();
+  const it = s.interactions.find((x) => x.id === interactionId);
+  if (!it) throw new ApiError(404, "Interaction not found");
+  const msg = s.messages.find((m) => m.id === it.messageId);
+  if (!msg || msg.authorId !== actorId) throw new ApiError(403, "Only the bot that owns this interaction can answer it");
+  const type = typeof body.type === "string" ? body.type : "";
+  if (type === "reply") {
+    const text = typeof body.text === "string" ? body.text : "";
+    if (!text.trim()) throw new ApiError(400, "text required");
+    const out = addMessage({ channelId: it.channelId, authorId: actorId, text, trusted: true });
+    it.answered = true;
+    persist(s);
+    return { ok: true, message: viewMessage(out, actorId) };
+  }
+  if (type === "update") {
+    const text = typeof body.text === "string" ? body.text : msg.text;
+    const components = body.components !== undefined ? normalizeComponents(body.components) : undefined;
+    editMessage(msg.id, text, actorId, components);
+    it.answered = true;
+    persist(s);
+    return { ok: true, message: viewMessage(msg, actorId) };
+  }
+  if (type === "modal") {
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+    const customId = typeof body.custom_id === "string" ? body.custom_id.trim().slice(0, 100) : "";
+    const rawInputs = Array.isArray(body.inputs) ? body.inputs : [];
+    if (!title || !customId || rawInputs.length === 0 || rawInputs.length > 5) {
+      throw new ApiError(400, "modal needs title, custom_id and 1 to 5 inputs");
+    }
+    const inputs = rawInputs.map((r: unknown) => {
+      const o = (r ?? {}) as Record<string, unknown>;
+      const cid = typeof o.custom_id === "string" ? o.custom_id.trim().slice(0, 100) : "";
+      const label = typeof o.label === "string" ? o.label.trim().slice(0, 80) : "";
+      if (!cid || !label) throw new ApiError(400, "Each modal input needs a custom_id and a label");
+      return {
+        custom_id: cid,
+        label,
+        placeholder: typeof o.placeholder === "string" ? o.placeholder.slice(0, 100) : undefined,
+        required: o.required !== false,
+      };
+    });
+    const modal = { title, custom_id: customId, inputs };
+    it.answered = true;
+    persist(s);
+    publish({ type: "interaction.response", to: [it.userId], guildId: it.guildId, data: { interactionId: it.id, messageId: it.messageId, modal } });
+    return { ok: true, modal };
+  }
+  throw new ApiError(400, "type must be reply, update or modal");
+}
+
+export function setThreadArchived(threadId: string, archived = true, actorId = ME): Channel {
+  const s = getStore();
+  const ch = requireChannel(s, threadId);
+  if (ch.type !== "thread") throw new ApiError(400, "Only threads can be archived");
+  requireChannelPerm(s, threadId, actorId, "MANAGE_THREADS");
+  ch.archived = !!archived;
+  ch.archivedAt = archived ? new Date().toISOString() : undefined;
+  if (ch.guildId) addAudit(s, ch.guildId, actorId, archived ? "THREAD_ARCHIVE" : "THREAD_UNARCHIVE", `#${ch.name}`);
+  persist(s);
+  publish({ type: "channel.update", guildId: ch.guildId, channelId: ch.id, data: { channel: ch } });
+  return ch;
+}
+
+export function updateChannelOverride(channelId: string, mode: string | null, userId = ME): UserSettings {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  if (!canAccessChannel(s, userId, ch.id)) throw new ApiError(403, "You cannot view this channel");
+  const stg = getSettings(s, userId);
+  const map = { ...(stg.channelOverrides ?? {}) };
+  if (mode === "all" || mode === null) delete map[channelId];
+  else if (mode === "mentions" || mode === "none") map[channelId] = mode;
+  else throw new ApiError(400, "mode must be all, mentions or none");
+  stg.channelOverrides = map;
+  persist(s);
+  publish({ type: "settings.update", to: [userId] });
+  return stg;
+}
+
+export function blockUser(targetId: string, actorId = ME): UserSettings {
+  const s = getStore();
+  if (targetId === actorId) throw new ApiError(400, "You cannot block yourself");
+  if (!getMember(s, targetId)) throw new ApiError(404, "Member not found");
+  const stg = getSettings(s, actorId);
+  stg.blocked = [...new Set([...(stg.blocked ?? []), targetId])];
+  s.friends = s.friends.filter(
+    (f) => !((f.fromId === actorId && f.toId === targetId) || (f.fromId === targetId && f.toId === actorId)),
+  );
+  persist(s);
+  publish({ type: "friend.update", to: [actorId, targetId] });
+  publish({ type: "settings.update", to: [actorId] });
+  return stg;
+}
+
+export function unblockUser(targetId: string, actorId = ME): UserSettings {
+  const s = getStore();
+  const stg = getSettings(s, actorId);
+  stg.blocked = (stg.blocked ?? []).filter((x) => x !== targetId);
+  persist(s);
+  publish({ type: "settings.update", to: [actorId] });
+  return stg;
+}
+
+export function closeDm(channelId: string, userId = ME): { ok: true } {
+  const s = getStore();
+  const ch = requireChannel(s, channelId);
+  if (ch.guildId !== null || !(ch.recipientIds ?? []).includes(userId)) throw new ApiError(403, "Not your DM");
+  const stg = getSettings(s, userId);
+  stg.hiddenDms = [...new Set([...(stg.hiddenDms ?? []), channelId])];
+  persist(s);
+  publish({ type: "settings.update", to: [userId] });
+  return { ok: true };
+}
+
+export function forwardMessage(messageId: string, targetChannelId: string, actorId = ME): Message {
+  const s = getStore();
+  const msg = s.messages.find((m) => m.id === messageId);
+  if (!msg) throw new ApiError(404, "Message not found");
+  const src = requireChannel(s, msg.channelId);
+  if (!canAccessChannel(s, actorId, src.id)) throw new ApiError(403, "You cannot view this channel");
+  const target = requireChannel(s, targetChannelId);
+  if (target.type === "thread" && target.archived) throw new ApiError(403, "This thread is archived");
+  const author = getMember(s, msg.authorId);
+  const authorName = author?.name ?? "Webhook";
+  return addMessage({
+    channelId: targetChannelId,
+    authorId: actorId,
+    text: msg.text,
+    attachments: msg.attachments.map((a) => ({ ...a })),
+    stickerId: msg.stickerId,
+    forwardedFrom: { channelId: src.id, channelName: src.name, authorName, ts: msg.ts },
+  });
 }

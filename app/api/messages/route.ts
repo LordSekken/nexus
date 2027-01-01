@@ -23,9 +23,12 @@ export async function POST(req: NextRequest) {
   try {
     const actor = actorId(req);
     const data = await body(req);
-    if (typeof data.channelId !== "string" || (!data.text && !data.attachments)) {
+    const hasComponents = Array.isArray(data.components) && data.components.length > 0;
+    if (typeof data.channelId !== "string" || (!data.text && !data.attachments && !data.stickerId && !hasComponents)) {
       return json({ error: "channelId and text required" }, 400);
     }
+    const isBot = !!getStore().members.find((m) => m.id === actor)?.bot;
+    if (data.components !== undefined && !isBot) return json({ error: "Only bots can attach components" }, 403);
     const msg = addMessage({
       channelId: data.channelId,
       authorId: actor,
@@ -33,6 +36,8 @@ export async function POST(req: NextRequest) {
       kind: data.kind === "action" ? "action" : undefined,
       replyToId: typeof data.replyToId === "string" ? data.replyToId : undefined,
       attachments: data.attachments,
+      components: isBot ? data.components : undefined,
+      stickerId: typeof data.stickerId === "string" ? data.stickerId : undefined,
     });
     return json({ message: viewMessage(msg, actor) }, 201);
   } catch (e) {

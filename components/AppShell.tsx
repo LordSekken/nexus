@@ -33,6 +33,9 @@ export default function AppShell({ bootstrap }: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
+  const [botModal, setBotModal] = useState<{ interactionId: string; messageId: string; title: string; custom_id: string; inputs: Array<{ custom_id: string; label: string; placeholder?: string; required?: boolean }> } | null>(null);
+  const [botValues, setBotValues] = useState<Record<string, string>>({});
+  const [botError, setBotError] = useState<string | null>(null);
   const [settingsStack, setSettingsStack] = useState<SettingsScreen[] | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; header?: ReactNode } | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -111,6 +114,15 @@ export default function AppShell({ bootstrap }: Props) {
           if (ns.desktop) showDesktopNotification(n);
         }
         queueRefresh();
+        return;
+      }
+      if (ev.type === "interaction.response") {
+        const d = ev.data as { interactionId?: string; messageId?: string; modal?: { title: string; custom_id: string; inputs: Array<{ custom_id: string; label: string; placeholder?: string; required?: boolean }> } } | undefined;
+        if (d?.modal) {
+          setBotValues({});
+          setBotError(null);
+          setBotModal({ interactionId: d.interactionId ?? "", messageId: d.messageId ?? "", title: d.modal.title, custom_id: d.modal.custom_id, inputs: d.modal.inputs });
+        }
         return;
       }
       if (ev.type.startsWith("message.") || ev.type === "typing") {
@@ -570,6 +582,75 @@ export default function AppShell({ bootstrap }: Props) {
         />
         <FriendsModal open={friendsOpen} onClose={() => setFriendsOpen(false)} />
         <ModalHost modal={modal} onClose={() => setModal(null)} />
+        {botModal && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" data-testid="bot-modal">
+            <form
+              className="w-full max-w-md rounded-xl border border-[var(--c-divider)] surface-float p-5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                for (const inp of botModal.inputs) {
+                  if (inp.required !== false && !(botValues[inp.custom_id] ?? "").trim()) {
+                    setBotError(`${inp.label} is required`);
+                    return;
+                  }
+                }
+                const res = await fetch("/api/interactions", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ type: "modal_submit", messageId: botModal.messageId, customId: botModal.custom_id, values: botValues }),
+                });
+                if (res.ok) setBotModal(null);
+                else setBotError("Could not send the form");
+              }}
+            >
+              <h2 className="mb-3 text-lg font-semibold text-header">{botModal.title}</h2>
+              {botModal.inputs.map((inp) => (
+                <label key={inp.custom_id} className="mb-3 block text-sm text-muted">
+                  {inp.label}
+                  <input
+                    value={botValues[inp.custom_id] ?? ""}
+                    onChange={(e) => setBotValues((v) => ({ ...v, [inp.custom_id]: e.target.value }))}
+                    placeholder={inp.placeholder}
+                    className="mt-1 w-full rounded bg-input px-3 py-2 text-primary"
+                  />
+                </label>
+              ))}
+              {botError && <p className="mb-2 text-sm text-danger">{botError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setBotModal(null)} className="rounded px-3 py-1.5 text-sm text-muted">Cancel</button>
+                <button type="submit" className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-white">Submit</button>
+              </div>
+            </form>
+          </div>
+        )}
+        {(() => {
+          const pending = boot.guilds.find((g) => boot.myGuildIds.includes(g.id) && boot.screening?.[g.id]?.enabled && !boot.screening[g.id].accepted);
+          if (!pending) return null;
+          return (
+            <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/70 p-4" data-testid="screening-gate">
+              <div className="w-full max-w-md rounded-xl border border-[var(--c-divider)] surface-float p-5">
+                <h2 className="text-lg font-semibold text-header">Welcome to {pending.name}</h2>
+                <p className="mt-1 text-sm text-muted">Read the rules and accept them before you can post.</p>
+                <ul className="mt-3 max-h-60 list-disc overflow-y-auto pl-5 text-sm text-primary scroll-thin">
+                  {(boot.screening[pending.id]?.rules ?? []).map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="mt-4 w-full rounded bg-accent px-3 py-2 text-sm font-medium text-white"
+                  onClick={async () => {
+                    const res = await fetch(`/api/guilds/${pending.id}/screening`, { method: "POST" });
+                    if (res.ok) await refresh();
+                    else toast("Could not accept the rules");
+                  }}
+                >
+                  Accept rules
+                </button>
+              </div>
+            </div>
+          );
+        })()}
         {shortcutsOpen && (
           <div
             className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4"
