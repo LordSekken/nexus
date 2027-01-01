@@ -313,10 +313,10 @@ Done in this batch:
 - **Bot parts**: bots attach buttons, select menus; the app renders them; clicks go to the bot as `interaction.create` over the gateway; the bot answers with reply, update or modal (`POST /api/interactions`, `POST /api/interactions/[id]/callback`). See `docs/bot-workflow.md` section 5 and `tools/example-bot.mjs`.
 - **Small gaps**: sticker picker in the composer; thread archive (Unarchive in the thread banner and in the Threads popover archived list; archived threads reject posts and reactions); per-channel notification menu (All messages / Only @mentions / Mute channel) on channels and DMs; Close DM in the DM menu (reopens on a new message); Forward Message in the message menu; Block/Unblock in profiles (hides their messages in channels, search and DMs, and blocks new DMs both ways); Move Up/Move Down and long-press menus for channels (touch).
 - **Tests**: `tests/batch11.test.ts` (9 tests) covers reports and all actions, screening gate, bot buttons/selects/modal/callbacks, blocked users, DM close, forwarding, thread archive, channel override, stickers.
-- **Still missing**: camera video in calls; web push while the app is closed; DM close for group DMs; per-server notification overrides; native Android app.
+- **Camera video**: camera button in voice controls, local camera tile, remote camera tile per member (screen share takes the tile first when both are on). `tests/phone.mjs` now runs 60/60 layout checks, including three camera checks with fake camera devices in two browser windows. Internet camera calls need the same TURN relay as voice.
+- **Still missing**: web push while the app is closed; DM close for group DMs; per-server notification overrides; native Android app.
 
 ## Next pass (highest value first)
 
-1. Camera video in voice calls (WebRTC video track per person, tile grid). Same TURN need as screen share.
-2. TURN server for internet voice calls; Nexus Screen APK on the same signalling.
-3. Web push while the app is closed; native Android app.
+1. TURN server for internet voice calls, camera and screen share; Nexus Screen APK on the same signalling.
+2. Web push while the app is closed; native Android app.
