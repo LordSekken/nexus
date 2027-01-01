@@ -90,6 +90,20 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 const inputCls = "mt-1 w-full rounded bg-input px-3 py-2 text-sm text-primary outline-none ring-accent border border-transparent focus:border-[var(--c-accent)]";
+const SLOWMODE_PRESETS: Array<[number, string]> = [
+  [0, "Off"],
+  [5, "5 seconds"],
+  [10, "10 seconds"],
+  [15, "15 seconds"],
+  [30, "30 seconds"],
+  [60, "1 minute"],
+  [120, "2 minutes"],
+  [300, "5 minutes"],
+  [600, "10 minutes"],
+  [1800, "30 minutes"],
+  [3600, "1 hour"],
+  [21600, "6 hours"],
+];
 const btnCls = "rounded bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-40 ring-accent";
 const btnAlt = "rounded bg-input px-3 py-2 text-sm text-primary ring-accent";
 const btnDanger = "rounded bg-danger px-3 py-2 text-sm font-medium text-white ring-accent disabled:opacity-40";
@@ -1911,8 +1925,27 @@ function ChannelScreen({
                   </Field>
                 </>
               )}
-              <Field label="Slowmode (seconds, 0 = off)" hint="Members without Manage Messages must wait this long between messages.">
-                <input type="number" min={0} value={form.slowmode ?? String(channel.slowmodeSec ?? 0)} disabled={!canManage} onChange={(e) => setForm({ ...form, slowmode: e.target.value })} className={inputCls} />
+              <Field label="Slowmode" hint="Members without Manage Messages must wait this long between messages. The send box shows a countdown.">
+                {(() => {
+                  const cur = Number(form.slowmode ?? channel.slowmodeSec ?? 0);
+                  return (
+                    <select
+                      data-testid="slowmode-select"
+                      aria-label="Slowmode"
+                      value={String(cur)}
+                      disabled={!canManage}
+                      onChange={(e) => setForm({ ...form, slowmode: e.target.value })}
+                      className={inputCls}
+                    >
+                      {!SLOWMODE_PRESETS.some(([v]) => v === cur) && <option value={String(cur)}>{cur} seconds</option>}
+                      {SLOWMODE_PRESETS.map(([v, label]) => (
+                        <option key={v} value={String(v)}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
               </Field>
               <Field label="Category" hint="Channel permissions inherit from the category, which inherits from the server.">
                 <select value={form.categoryId ?? (channel.categoryId ?? "")} disabled={!canManage} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} className={inputCls}>

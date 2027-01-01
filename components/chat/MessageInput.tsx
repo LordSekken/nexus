@@ -78,6 +78,54 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
   const guildId = channel?.guildId ?? null;
   const canSend = canChannel(channelId, "SEND_MESSAGES");
   const canAttach = canChannel(channelId, "ATTACH_FILES");
+
+  // Slowmode: countdown on the send box. Remembered per account+channel in this browser;
+  // the server also answers 429 "Slowmode: wait Ns" and that resets the countdown.
+  const slowmodeSec = channel?.slowmodeSec ?? 0;
+  const canBypassSlow = canChannel(channelId, "MANAGE_MESSAGES");
+  const slowKey = `nexus-slow-${boot.me}-${channelId}`;
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (slowmodeSec <= 0 || canBypassSlow) {
+      setCooldownUntil(0);
+      return;
+    }
+    try {
+      const last = Number(localStorage.getItem(`nexus-slow-${boot.me}-${channelId}`) ?? 0);
+      const until = last + slowmodeSec * 1000;
+      setCooldownUntil(until > Date.now() ? until : 0);
+    } catch {
+      setCooldownUntil(0);
+    }
+  }, [channelId, slowmodeSec, canBypassSlow, boot.me]);
+
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) return;
+    const iv = setInterval(() => {
+      const n = Date.now();
+      setNowMs(n);
+      if (n >= cooldownUntil) {
+        clearInterval(iv);
+        setCooldownUntil(0);
+      }
+    }, 250);
+    return () => clearInterval(iv);
+  }, [cooldownUntil]);
+
+  const slowRemaining = cooldownUntil > nowMs ? Math.ceil((cooldownUntil - nowMs) / 1000) : 0;
+
+  function saveSlowStart(startMs: number, sec: number) {
+    try {
+      localStorage.setItem(`nexus-slow-${boot.me}-${channelId}`, String(startMs));
+    } catch {
+      /* private mode */
+    }
+    const now = Date.now();
+    setNowMs(now);
+    setCooldownUntil(now + sec * 1000);
+  }
   const commands = useMemo(
     () => boot.commands.filter((c) => c.guildId === null || c.guildId === guildId),
     [boot.commands, guildId],
@@ -266,6 +314,10 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
       setError("Wait for the upload to finish before sending.");
       return;
     }
+    if (slowRemaining > 0) {
+      setError(`Slowmode: wait ${slowRemaining}s`);
+      return;
+    }
     const ready = attachments.filter((a) => !a.error && a.url);
     if (!trimmed && ready.length === 0) return;
     if (!canSend) {
@@ -359,10 +411,16 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
+        const slow = /Slowmode: wait (\d+)s/.exec(data.error ?? "");
+        if (slow) {
+          const wait = Number(slow[1]);
+          saveSlowStart(Date.now() - Math.max(0, slowmodeSec - wait) * 1000, wait);
+        }
         throw new Error(data.error ?? `status ${res.status}`);
       }
       const data = (await res.json()) as { message: MessageView };
       onSent(data.message, tempId);
+      if (slowmodeSec > 0 && !canBypassSlow) saveSlowStart(Date.now(), slowmodeSec);
     } catch (e) {
       onSendFailed?.(tempId);
       setError(e instanceof Error ? e.message : "Failed to send message");
@@ -630,6 +688,16 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
         </div>
       )}
 
+      {slowRemaining > 0 && (
+        <p
+          className="mb-1 rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] px-3 py-1.5 text-xs text-muted"
+          data-testid="slowmode-countdown"
+          role="timer"
+          aria-live="polite"
+        >
+          Slowmode: you can send again in <strong className="text-primary">{slowRemaining}s</strong>
+        </p>
+      )}
       <div className={`flex items-end gap-1 bg-input px-3 py-2 ${replyTo || attachments.length ? "rounded-b-lg" : "rounded-lg"} max-md:px-2`}>
         <input
           ref={fileRef}
@@ -657,9 +725,9 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
             pingTyping();
           }}
           onKeyDown={onKeyDown}
-          placeholder={placeholder}
+          placeholder={slowRemaining > 0 ? `Slowmode: ${slowRemaining}s` : placeholder}
           aria-label="Message input"
-          disabled={!canSend}
+          disabled={!canSend || slowRemaining > 0}
           className="max-h-[180px] flex-1 resize-none bg-transparent py-1.5 text-[15px] text-primary outline-none placeholder:text-muted disabled:opacity-50 scroll-thin"
         />
         {guildId && boot.stickers.some((s) => s.guildId === guildId) && (
@@ -693,7 +761,7 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
           <button
             type="button"
             onClick={() => void send()}
-            disabled={!canSend || attachments.some((a) => a.uploading)}
+            disabled={!canSend || slowRemaining > 0 || attachments.some((a) => a.uploading)}
             className="rounded-lg bg-accent p-2 text-white disabled:opacity-40 ring-accent"
             aria-label="Send message"
           >
