@@ -76,6 +76,15 @@ export default function AppShell({ bootstrap }: Props) {
     }
   }, [boot.settings.theme, boot.settings.fontScale]);
 
+  // Apply accessibility settings (per account) on the root element
+  useEffect(() => {
+    const root = document.documentElement;
+    if (boot.settings.reduceMotion) root.dataset.reduceMotion = "true";
+    else delete root.dataset.reduceMotion;
+    if (boot.settings.highContrast) root.dataset.contrast = "high";
+    else delete root.dataset.contrast;
+  }, [boot.settings.reduceMotion, boot.settings.highContrast]);
+
   // Live push events (SSE). Replaces polling: the server sends messages, typing,
   // presence, channels, roles and notifications as they happen.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

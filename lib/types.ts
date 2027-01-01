@@ -378,6 +378,10 @@ export type UserSettings = {
   theme: "dark" | "midnight" | "day" | "nebula";
   fontScale: number;
   messageDisplay: "cozy" | "compact";
+  /** Accessibility: turn off animations and transitions. */
+  reduceMotion?: boolean;
+  /** Accessibility: stronger contrast for text, dividers and focus rings. */
+  highContrast?: boolean;
   language: string;
   developerMode: boolean;
   advancedAutoGain: boolean;

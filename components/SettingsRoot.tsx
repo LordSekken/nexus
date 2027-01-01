@@ -407,7 +407,7 @@ function UserScreen({ section }: { section: string }) {
     ];
     return (
       <div>
-        <PageTitle title="Appearance" desc="Theme, font size and message spacing." />
+        <PageTitle title="Appearance" desc="Theme, text size, accessibility and message spacing." />
         <Card title="Theme">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {themes.map(([id, label, bg]) => (
@@ -429,30 +429,66 @@ function UserScreen({ section }: { section: string }) {
           </div>
         </Card>
         <Card title="Text and spacing">
-          <Field label={`Font scale (${s.fontScale}%)`}>
-            <input
-              type="range"
-              min={80}
-              max={130}
-              step={5}
-              value={s.fontScale}
-              onChange={(e) => void saveSettings({ fontScale: Number(e.target.value) })}
-              className="mt-2 w-full"
-            />
-          </Field>
-          <div className="flex gap-2">
-            {(["cozy", "compact"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => void saveSettings({ messageDisplay: m })}
-                aria-pressed={s.messageDisplay === m}
-                className={`${s.messageDisplay === m ? btnCls : btnAlt} capitalize`}
-              >
-                {m}
-              </button>
-            ))}
+          <div data-testid="accessibility-settings">
+            <Field label={`Text size (${s.fontScale}%)`}>
+              <input
+                type="range"
+                min={80}
+                max={150}
+                step={5}
+                value={s.fontScale}
+                aria-label="Text size percent"
+                data-testid="font-scale-slider"
+                onChange={(e) => void saveSettings({ fontScale: Number(e.target.value) })}
+                className="mt-2 w-full"
+              />
+            </Field>
+            <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Text size presets">
+              {([["Default", 100], ["Large", 120], ["Extra large", 140]] as Array<[string, number]>).map(([label, size]) => (
+                <button
+                  key={size}
+                  type="button"
+                  data-testid={`font-preset-${size}`}
+                  onClick={() => void saveSettings({ fontScale: size })}
+                  aria-pressed={s.fontScale === size}
+                  className={`${s.fontScale === size ? btnCls : btnAlt}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mb-1 text-sm font-medium text-primary">Message spacing</p>
+            <div className="flex gap-2">
+              {(["cozy", "compact"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  data-testid={`message-display-${m}`}
+                  onClick={() => void saveSettings({ messageDisplay: m })}
+                  aria-pressed={s.messageDisplay === m}
+                  className={`${s.messageDisplay === m ? btnCls : btnAlt} capitalize`}
+                >
+                  {m === "compact" ? "Compact" : "Cozy"}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-muted">Compact puts messages closer together and hides avatars on follow-up lines.</p>
           </div>
+        </Card>
+        <Card title="Accessibility">
+          <Toggle
+            label="Reduced motion"
+            hint="Turn off animations, transitions and smooth scrolling."
+            checked={s.reduceMotion === true}
+            onChange={(v) => void saveSettings({ reduceMotion: v })}
+          />
+          <Toggle
+            label="High contrast"
+            hint="Brighter text, stronger dividers and clear focus outlines."
+            checked={s.highContrast === true}
+            onChange={(v) => void saveSettings({ highContrast: v })}
+          />
+          <p className="mt-2 text-xs text-muted">These settings are saved to your account and follow you to every device.</p>
         </Card>
       </div>
     );

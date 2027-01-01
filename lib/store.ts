@@ -2215,8 +2215,13 @@ export function updateSettings(userId: string, patch: Partial<UserSettings>): Us
     devices: patch.devices ?? cur.devices,
     twoFactor: { ...cur.twoFactor, ...(patch.twoFactor ?? {}) },
   };
+  if (!Number.isFinite(Number(next.fontScale))) next.fontScale = 100;
+  next.fontScale = Number(next.fontScale);
   if (next.fontScale < 70) next.fontScale = 70;
   if (next.fontScale > 150) next.fontScale = 150;
+  next.reduceMotion = next.reduceMotion === true;
+  next.highContrast = next.highContrast === true;
+  if (next.messageDisplay !== "compact") next.messageDisplay = "cozy";
   if (!["dark", "midnight", "day", "nebula"].includes(next.theme)) next.theme = "midnight";
   s.settings[userId] = next;
   if (patch.status) {

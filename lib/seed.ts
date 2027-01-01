@@ -32,6 +32,8 @@ export function defaultSettings(): UserSettings {
     theme: "dark",
     fontScale: 100,
     messageDisplay: "cozy",
+    reduceMotion: false,
+    highContrast: false,
     language: "en-US",
     developerMode: false,
     advancedAutoGain: false,

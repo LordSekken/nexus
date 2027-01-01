@@ -278,3 +278,41 @@ body {
 input[type="range"] { accent-color: var(--c-accent); }
 input[type="checkbox"] { accent-color: var(--c-accent); }
 select option { background: var(--c-side); color: var(--c-text); }
+
+/* Accessibility: reduced motion (User Settings -> Appearance) */
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+html[data-reduce-motion="true"] .typing-dot { animation: none !important; opacity: 0.8; }
+
+/* Accessibility: high contrast (User Settings -> Appearance) */
+html[data-contrast="high"] {
+  --c-text: #ffffff;
+  --c-header: #ffffff;
+  --c-muted: #cfd4dc;
+  --c-divider: #8f96a3;
+  --c-input: #101114;
+  --c-hover: #3a3d44;
+  --c-selected: #4a4f5a;
+  --c-code: #0c0d10;
+  --c-code-border: #8f96a3;
+  --c-chat: #15171c;
+  --c-side: #111318;
+  --c-panel: #191c23;
+  --c-rail: #0c0d10;
+}
+html[data-contrast="high"] a { text-decoration: underline; }
+html[data-contrast="high"] button:focus-visible,
+html[data-contrast="high"] a:focus-visible,
+html[data-contrast="high"] input:focus-visible,
+html[data-contrast="high"] textarea:focus-visible,
+html[data-contrast="high"] select:focus-visible {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px;
+}
