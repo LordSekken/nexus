@@ -66,6 +66,7 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
   const { boot, canChannel, toast, selectChannel } = useApp();
   const [text, setText] = useState("");
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -449,6 +450,36 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
         </div>
       )}
 
+      {stickerOpen && guildId && (
+        <div className="absolute bottom-12 right-14 z-20 w-60 rounded-xl border border-[var(--c-divider)] surface-float p-2 shadow-xl animate-pop" data-testid="sticker-picker">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Server stickers</p>
+          <div className="grid max-h-44 grid-cols-4 gap-1 overflow-y-auto scroll-thin">
+            {boot.stickers
+              .filter((s) => s.guildId === guildId)
+              .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  title={s.name}
+                  aria-label={`Send sticker ${s.name}`}
+                  onClick={async () => {
+                    setStickerOpen(false);
+                    const res = await fetch("/api/messages", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ channelId, text: "", stickerId: s.id }),
+                    });
+                    const d = (await res.json().catch(() => ({}))) as { error?: string };
+                    if (!res.ok) toast(d.error ?? "Could not send the sticker");
+                  }}
+                  className="rounded p-1 text-2xl hover:bg-hover"
+                >
+                  {s.emoji}
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
       {emojiOpen && (
         <div className="mb-1 rounded-lg border border-[var(--c-divider)] surface-float p-2 shadow-xl animate-pop">
           {recommendedEmojis(boot.emojis, guildId).length > 0 && (
@@ -501,9 +532,27 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
           disabled={!canSend}
           className="max-h-[180px] flex-1 resize-none bg-transparent py-1.5 text-[15px] text-primary outline-none placeholder:text-muted disabled:opacity-50 scroll-thin"
         />
+        {guildId && boot.stickers.some((s) => s.guildId === guildId) && (
+          <button
+            type="button"
+            onClick={() => {
+              setEmojiOpen(false);
+              setStickerOpen((v) => !v);
+            }}
+            className="rounded-full p-1.5 text-muted hover:text-primary ring-accent"
+            aria-label="Sticker picker"
+            aria-expanded={stickerOpen}
+            data-testid="sticker-button"
+          >
+            <span aria-hidden className="text-base leading-none">🏷️</span>
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => setEmojiOpen((v) => !v)}
+          onClick={() => {
+            setStickerOpen(false);
+            setEmojiOpen((v) => !v);
+          }}
           className="rounded-full p-1.5 text-muted hover:text-primary ring-accent"
           aria-label="Emoji picker"
           aria-expanded={emojiOpen}

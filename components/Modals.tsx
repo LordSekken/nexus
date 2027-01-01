@@ -486,6 +486,42 @@ function ProfileModal({ memberId, guildId, onClose }: { memberId: string; guildI
             Kick
           </button>
         )}
+        {member.id !== boot.me && guild && (
+          <button
+            type="button"
+            data-testid="profile-report"
+            onClick={async () => {
+              const res = await fetch("/api/reports", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ guildId: guild, targetType: "member", targetId: member.id, reason: "other" }),
+              });
+              const d = (await res.json().catch(() => ({}))) as { error?: string };
+              toast(res.ok ? `Reported ${member.name} to the moderators` : d.error ?? "Could not send report");
+              onClose();
+            }}
+            className="rounded bg-input px-3 py-1.5 text-sm ring-accent"
+          >
+            Report
+          </button>
+        )}
+        {member.id !== boot.me && (
+          <button
+            type="button"
+            data-testid="profile-block"
+            onClick={async () => {
+              const blocked = !(boot.settings.blocked ?? []).includes(member.id);
+              const res = blocked
+                ? await fetch("/api/blocks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ memberId: member.id }) })
+                : await fetch(`/api/blocks?memberId=${encodeURIComponent(member.id)}`, { method: "DELETE" });
+              toast(res.ok ? (blocked ? `Blocked ${member.name}` : `Unblocked ${member.name}`) : "Could not update the block list");
+              await refresh();
+            }}
+            className="rounded bg-input px-3 py-1.5 text-sm ring-accent"
+          >
+            {(boot.settings.blocked ?? []).includes(member.id) ? "Unblock" : "Block"}
+          </button>
+        )}
         {canBan && member.id !== boot.me && (
           <button
             type="button"

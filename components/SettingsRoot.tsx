@@ -6,7 +6,7 @@ import { useApp, type SettingsScreen } from "./AppContext";
 import PermissionMatrix from "./settings/PermissionMatrix";
 import { PERMISSIONS, PERM_GROUPS } from "@/lib/permissions";
 import { shortTime } from "@/lib/client";
-import type { AuditEntry, AutoModConfig, Ban, Invite, Presence } from "@/lib/types";
+import type { AuditEntry, AutoModConfig, Ban, Invite, Presence , Report } from "@/lib/types";
 import { notificationPermission, playPing, requestNotificationPermission, type NotifyPermission } from "./notify";
 
 type Props = {
@@ -33,6 +33,7 @@ const GUILD_SECTIONS: Array<[string, string]> = [
   ["stickers", "Stickers"],
   ["invites", "Invites"],
   ["moderation", "Moderation"],
+  ["screening", "Member Screening"],
   ["events", "Events"],
   ["audit-log", "Audit Log"],
   ["integrations", "Integrations"],
@@ -1015,6 +1016,16 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
         </Card>
         <AutoModCard guildId={guildId} />
         <TimeoutsCard guildId={guildId} />
+        <ReportsCard guildId={guildId} />
+      </div>
+    );
+  }
+
+  if (screen.section === "screening") {
+    return (
+      <div>
+        <PageTitle title="Member Screening" desc="New members must accept your rules before they can post." />
+        <ScreeningCard guildId={guildId} />
       </div>
     );
   }
@@ -2456,5 +2467,136 @@ function EventsCard({ guildId }: { guildId: string }) {
         </button>
       </Card>
     </>
+  );
+}
+
+
+function ReportsCard({ guildId }: { guildId: string }) {
+  const { boot, refresh, toast, canGuild } = useApp();
+  const canMod = canGuild(guildId, "MODERATE_MEMBERS");
+  const [reports, setReports] = useState<Report[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    try {
+      const res = await fetch(`/api/reports?guildId=${encodeURIComponent(guildId)}`);
+      const d = (await res.json().catch(() => ({}))) as { reports?: Report[] };
+      if (res.ok && d.reports) setReports(d.reports);
+    } catch {
+      /* keep last list */
+    }
+  };
+  useEffect(() => {
+    if (canMod) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guildId, canMod]);
+  const act = async (id: string, action: string, minutes?: number) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/reports/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, minutes, note }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        toast(`Report ${action === "dismiss" ? "dismissed" : `handled: ${action}`}`);
+        setNote("");
+        await load();
+        await refresh();
+      } else toast(d.error ?? "Could not update the report");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const name = (id: string) => boot.members.find((m) => m.id === id)?.name ?? id;
+  if (!canMod) return null;
+  const open = reports.filter((r) => r.status === "open");
+  const closed = reports.filter((r) => r.status !== "open");
+  return (
+    <Card title="Reports queue">
+      <div data-testid="reports-queue">
+        <label className="mb-2 block text-sm text-muted">
+          Moderator note (optional, added to the warning and audit log)
+          <input value={note} onChange={(e) => setNote(e.target.value)} className={`${inputCls}`} placeholder="Note for this action" aria-label="Moderator note" />
+        </label>
+        {open.length === 0 && <p className="text-sm text-muted">No open reports.</p>}
+        {open.map((r) => (
+          <div key={r.id} className="mb-2 rounded-lg border border-[var(--c-divider)] p-3" data-testid={`report-${r.id}`}>
+            <p className="text-sm text-primary">
+              <b>{name(r.reporterId)}</b> reported <b>{name(r.targetId)}</b> ({r.targetType}) · <span className="capitalize">{r.reason}</span>
+            </p>
+            {r.detail && <p className="mt-0.5 text-sm text-muted">"{r.detail}"</p>}
+            {r.messageId && (
+              <p className="mt-0.5 truncate text-xs text-muted">
+                Message: {boot.channels.find((c) => c.id === r.channelId)?.guildId === guildId ? `#${boot.channels.find((c) => c.id === r.channelId)?.name ?? "?"}: ` : ""}
+                {r.messageId}
+              </p>
+            )}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" disabled={busy} onClick={() => void act(r.id, "warn")} className={btnAlt} data-action="warn">Warn</button>
+              <button type="button" disabled={busy} onClick={() => void act(r.id, "timeout", 10)} className={btnAlt} data-action="timeout">Timeout 10m</button>
+              <button type="button" disabled={busy} onClick={() => void act(r.id, "kick")} className={btnAlt} data-action="kick">Kick</button>
+              <button type="button" disabled={busy} onClick={() => void act(r.id, "ban")} className="rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-white" data-action="ban">Ban</button>
+              <button type="button" disabled={busy} onClick={() => void act(r.id, "dismiss")} className={btnAlt} data-action="dismiss">Dismiss</button>
+            </div>
+          </div>
+        ))}
+        {closed.length > 0 && <p className="mt-3 text-xs text-muted">{closed.length} closed report(s) in the audit log.</p>}
+      </div>
+    </Card>
+  );
+}
+
+function ScreeningCard({ guildId }: { guildId: string }) {
+  const { boot, refresh, toast } = useApp();
+  const info = boot.screening?.[guildId];
+  const [enabled, setEnabled] = useState(!!info?.enabled);
+  const [rulesText, setRulesText] = useState((info?.rules ?? []).join("\n"));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const rules = rulesText.split("\n").map((r) => r.trim()).filter(Boolean);
+      const res = await fetch(`/api/guilds/${guildId}/screening`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled, rules }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        toast(enabled ? "Screening is on" : "Screening is off");
+        await refresh();
+      } else toast(d.error ?? "Could not save screening");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title="Screening rules">
+      <div data-testid="screening-settings">
+        <Toggle
+          label="Require new members to accept the rules"
+          hint="Current members stay accepted. New members see the rules and must press Accept before they can post."
+          checked={enabled}
+          onChange={setEnabled}
+        />
+        <Field label="Rules (one per line)">
+          <textarea
+            value={rulesText}
+            onChange={(e) => setRulesText(e.target.value)}
+            rows={6}
+            className={`${inputCls}`}
+            placeholder={"Be kind.\nNo spam.\nNo NSFW content."}
+            aria-label="Screening rules"
+            data-testid="screening-rules"
+          />
+        </Field>
+        <button type="button" onClick={() => void save()} disabled={busy} className={btnCls} data-testid="screening-save">
+          {enabled ? "Save and turn on" : "Save"}
+        </button>
+      </div>
+    </Card>
   );
 }
