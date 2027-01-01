@@ -140,9 +140,10 @@ All of these use the same bearer header.
 | --- | --- |
 | List channels it can read | `GET /api/bot/me` → `channels` |
 | Read messages | `GET /api/messages?channelId=<id>` |
+| Upload a file | `POST /api/files` multipart form-data with `file` and `channelId` → returns `{ files: [{ id, name, size, type, url, thumbUrl? }] }` |
 | Send a message | `POST /api/messages` body `{ "channelId": "general", "text": "Bot online." }` |
 | Reply to a message | `POST /api/messages` body `{ "channelId": "general", "text": "pong", "replyToId": "<msgId>" }` |
-| Attach a file | `POST /api/messages` body `{ "channelId": "general", "text": "", "attachments": [{ "name": "log.txt", "type": "text/plain", "size": 3, "url": "data:text/plain;base64,aGk=" }] }` |
+| Attach a file to a message | Upload first with `POST /api/files`, then `POST /api/messages` with `"attachments": [{ "name": "log.txt", "type": "text/plain", "size": 3, "url": "/api/files/<id>" }]` (max 25 MB; inline `data:` URLs are rejected) |
 | React | `POST /api/messages/react` body `{ "id": "<msgId>", "emoji": "✅" }` |
 | Edit its own message | `PATCH /api/messages/<id>` body `{ "text": "fixed" }` |
 | Delete its own message | `DELETE /api/messages/<id>` |

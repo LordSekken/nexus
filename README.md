@@ -43,8 +43,9 @@ Juno/Theo/Ravi/Nova (Member).
   back stack. `Settings > Nexus > Roles > @Mod > Permissions` works the same on phone.
   Channel and category permissions show Allow / Deny / Inherit per role or member and the
   effective result with its source.
-- **Messages**: send, edit, delete, replies, pins, attachments (up to 2 MB inline),
-  link/image embeds, mentions, slash commands, slowmode.
+- **Messages**: send, edit, delete, replies, pins, attachments (real uploads on disk, up to
+  25 MB each, image thumbnails, upload progress), link/image embeds, mentions, slash
+  commands, slowmode. Live push over Server-Sent Events instead of polling.
 - **Reactions**: picker with built-in and server emoji.
 - **Threads**: create from a message, reply in the side panel (full overlay on phone).
 - **Read state**: unread badges per channel and server, notification inbox, read markers.
@@ -72,6 +73,8 @@ Juno/Theo/Ravi/Nova (Member).
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/bootstrap` | All data for the current user: guilds, channels, roles, unread, settings. |
+| GET | `/api/events` | Server-Sent Events stream (app and bot gateway). |
+| POST | `/api/files` | Multipart upload (25 MB limit); `GET /api/files/<id>` serves it. |
 | GET/POST | `/api/messages?channelId=<id>` | List or send a message. |
 | PATCH/DELETE | `/api/messages/<id>` | Edit / delete (own, or Manage Messages). |
 | POST | `/api/messages/react` | `{ id, emoji }` — toggle a reaction. |

@@ -234,9 +234,8 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 
 ## Next pass (highest value first)
 
-1. Real upload endpoint and disk storage for attachments instead of data URLs.
-3. Auth: login, password hashing, real 2FA; then per-user sessions instead of the demo user.
-2. Voice + screen share signalling (WebSocket gateway) so Nexus Screen and calls work in-app.
+1. Auth: login, password hashing, real 2FA; then per-user sessions instead of the demo user.
+2. Voice + screen share signalling so Nexus Screen and calls work in-app.
 3. Bot interaction responses (buttons/menus) on top of the event stream.
 4. Desktop notifications + sounds wired to the notification settings.
 5. Auto-mod, timeouts, reports; server discovery; invite landing page.
