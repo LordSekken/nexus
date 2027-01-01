@@ -108,6 +108,21 @@ export default function MembersPanel({ guildId, channelId }: Props) {
         });
       }
     }
+    if (isGuild && m.id !== boot.me) {
+      items.push({
+        label: "Report Member",
+        danger: true,
+        onClick: async () => {
+          const res = await fetch("/api/reports", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ guildId, targetType: "member", targetId: m.id, reason: "other" }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          toast(res.ok ? `Reported ${m.name} to the moderators` : data.error ?? "Could not send the report");
+        },
+      });
+    }
     if (items.length > 1) openMenu({ x, y, items });
   };
 
@@ -136,8 +151,8 @@ export default function MembersPanel({ guildId, channelId }: Props) {
             const timedOut =
               isGuild && boot.timeouts.some((t) => t.guildId === guildId && t.memberId === m.id && new Date(t.until).getTime() > Date.now());
             return (
+              <div key={m.id} className="group relative flex items-center">
               <button
-                key={m.id}
                 type="button"
                 onClick={() => openProfile(m.id, guildId)}
                 onContextMenu={(e) => {
@@ -145,7 +160,7 @@ export default function MembersPanel({ guildId, channelId }: Props) {
                   memberMenu(m, e.clientX, e.clientY);
                 }}
                 title={`${m.name} · ${presenceLabel(p)}`}
-                className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left ring-accent hover-row ${
+                className={`flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left ring-accent hover-row ${
                   p === "offline" ? "opacity-50" : ""
                 }`}
               >
@@ -173,6 +188,27 @@ export default function MembersPanel({ guildId, channelId }: Props) {
                   )}
                 </span>
               </button>
+              {isGuild && m.id !== boot.me && (
+                <button
+                  type="button"
+                  data-testid={`member-report-${m.id}`}
+                  title={`Report ${m.name}`}
+                  aria-label={`Report ${m.name}`}
+                  onClick={async () => {
+                    const res = await fetch("/api/reports", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ guildId, targetType: "member", targetId: m.id, reason: "other" }),
+                    });
+                    const data = (await res.json().catch(() => ({}))) as { error?: string };
+                    toast(res.ok ? `Reported ${m.name} to the moderators` : data.error ?? "Could not send the report");
+                  }}
+                  className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted ring-accent hover:text-primary opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100"
+                >
+                  Report
+                </button>
+              )}
+              </div>
             );
           })}
         </div>

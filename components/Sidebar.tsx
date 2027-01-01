@@ -101,6 +101,31 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
     else toast("Could not move the channel");
   }
 
+  async function setServerMode(guildId: string, mode: "all" | "mentions" | "none") {
+    try {
+      const res = await fetch(`/api/guilds/${guildId}/notify`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      if (res.ok) {
+        toast(mode === "none" ? "Server muted" : mode === "mentions" ? "Only @mentions will notify you from this server" : "All messages notify you from this server");
+        await refresh();
+      } else toast("Could not change notifications");
+    } catch {
+      toast("Network error");
+    }
+  }
+
+  function serverOverrideItems(guildId: string): MenuItem[] {
+    const cur = boot.settings.serverOverrides?.[guildId] ?? "all";
+    return [
+      { label: `${cur === "all" ? "✓ " : ""}All messages (server)`, onClick: () => void setServerMode(guildId, "all") },
+      { label: `${cur === "mentions" ? "✓ " : ""}Only @mentions (server)`, onClick: () => void setServerMode(guildId, "mentions") },
+      { label: `${cur === "none" ? "✓ " : ""}Mute server (none)`, onClick: () => void setServerMode(guildId, "none") },
+    ];
+  }
+
   function openDmMenu(c: Channel, x: number, y: number) {
     const items: MenuItem[] = [
       ...overrideItems(c),
@@ -300,7 +325,8 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
   function openGuildMenu(x: number, y: number) {
     if (!guild) return;
     const items: MenuItem[] = [
-      { label: "Invite People", onClick: () => openModal({ kind: "invite", guildId: guild.id, channelId: activeChannel?.guildId ? activeChannel.id : undefined }) },
+      ...serverOverrideItems(guild.id),
+      { label: "Invite People", dividerBefore: true, onClick: () => openModal({ kind: "invite", guildId: guild.id, channelId: activeChannel?.guildId ? activeChannel.id : undefined }) },
       {
         label: "Server Settings",
         onClick: () => openSettings({ kind: "guild", guildId: guild.id, section: "overview" }),

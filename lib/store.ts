@@ -477,6 +477,12 @@ export function requireGuildPerm(s: Store, guildId: string, memberId: string, pe
 }
 
 /** Unread messages per channel that mention the viewer (direct @mention or @everyone/@here). */
+function notifyModeOf(s: Store, ch: Channel, userId: string): "all" | "mentions" | "none" {
+  const stg = s.settings[userId];
+  if (!ch.guildId) return "all";
+  return stg?.channelOverrides?.[ch.id] ?? stg?.serverOverrides?.[ch.guildId] ?? "all";
+}
+
 export function getMentionMap(s: Store, memberId: string): Record<string, number> {
   const out: Record<string, number> = {};
   const states = s.readStates[memberId] ?? {};
@@ -485,7 +491,7 @@ export function getMentionMap(s: Store, memberId: string): Record<string, number
     const state = states[ch.id];
     const last = state?.lastReadTs ?? "1970-01-01T00:00:00.000Z";
     let count = 0;
-    if (s.settings[memberId]?.channelOverrides?.[ch.id] === "none") { out[ch.id] = 0; continue; }
+    if (notifyModeOf(s, ch, memberId) === "none") { out[ch.id] = 0; continue; }
     for (const m of s.messages) {
       if (m.channelId !== ch.id) continue;
       if (m.authorId === memberId) continue;
@@ -506,7 +512,7 @@ export function getUnreadMap(s: Store, memberId: string): Record<string, number>
     const state = states[ch.id];
     const last = state?.lastReadTs ?? "1970-01-01T00:00:00.000Z";
     let count = 0;
-    const mode = s.settings[memberId]?.channelOverrides?.[ch.id];
+    const mode = notifyModeOf(s, ch, memberId);
     if (mode !== "none") {
       for (const m of s.messages) {
         if (m.channelId !== ch.id) continue;
@@ -755,7 +761,7 @@ export function addMessage(input: AddMessageInput): Message {
   }
   // Respect per-channel mute: muted channels do not create notifications.
   if (ch.guildId !== null) {
-    const muted = new Set(guildMemberIds(s, ch.guildId).filter((uid) => s.settings[uid]?.channelOverrides?.[ch.id] === "none"));
+    const muted = new Set(guildMemberIds(s, ch.guildId).filter((uid) => notifyModeOf(s, ch, uid) === "none"));
     if (muted.size) s.notifications = s.notifications.filter((n, idx) => idx < notifStart || n.channelId !== ch.id || !muted.has(n.userId));
   }
   for (const n of s.notifications.slice(notifStart)) {
@@ -2709,4 +2715,20 @@ export function removePushSubscription(userId: string, endpoint: unknown): { sub
   s.pushSubscriptions = s.pushSubscriptions.filter((p) => !(p.userId === userId && p.endpoint === endpoint));
   persist(s);
   return { subscriptions: s.pushSubscriptions.filter((p) => p.userId === userId).length };
+}
+
+
+export function updateServerOverride(guildId: string, mode: string | null, userId = ME): UserSettings {
+  const s = getStore();
+  requireGuild(s, guildId);
+  if (!isGuildMember(s, guildId, userId)) throw new ApiError(403, "Not a member of this server");
+  const stg = getSettings(s, userId);
+  const map = { ...(stg.serverOverrides ?? {}) };
+  if (mode === "all" || mode === null) delete map[guildId];
+  else if (mode === "mentions" || mode === "none") map[guildId] = mode;
+  else throw new ApiError(400, "mode must be all, mentions or none");
+  stg.serverOverrides = map;
+  persist(s);
+  publish({ type: "settings.update", to: [userId] });
+  return stg;
 }

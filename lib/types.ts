@@ -341,6 +341,8 @@ export type UserSettings = {
   guildOrder?: string[];
   /** Per-channel notification mode: all (default) / mentions / none (muted). */
   channelOverrides?: Record<string, "all" | "mentions" | "none">;
+  /** Per-server notification mode; channel overrides sit on top. */
+  serverOverrides?: Record<string, "all" | "mentions" | "none">;
   /** Member ids this user blocked. */
   blocked?: string[];
   /** DM channel ids this user closed. */

@@ -67,6 +67,7 @@ export function defaultSettings(): UserSettings {
     status: "online",
     customStatus: "",
     channelOverrides: {},
+    serverOverrides: {},
     blocked: [],
     hiddenDms: [],
   };
