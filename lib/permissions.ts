@@ -67,6 +67,14 @@ function baseServerPermissions(s: Store, guildId: string, memberId: string): { a
       if (r.permissions.includes("ADMINISTRATOR")) isAdmin = true;
     }
   }
+  // Member-level overrides (given or taken from one member, no role needed): deny wins over roles,
+  // allow adds a permission. The server owner is always allowed everything (handled by callers).
+  const override = s.memberPermissions?.[guildId]?.[memberId];
+  if (override) {
+    for (const p of override.deny ?? []) allow.delete(p);
+    for (const p of override.allow ?? []) allow.add(p);
+    isAdmin = allow.has("ADMINISTRATOR");
+  }
   return { allow, isAdmin };
 }
 

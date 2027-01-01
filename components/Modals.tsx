@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import MemberPermissionsPanel from "@/components/settings/MemberPermissionsPanel";
 import { X } from "@/components/icons";
 import { useApp, type ModalState } from "./AppContext";
 import Avatar, { presenceOf, presenceLabel } from "./Avatar";
@@ -599,6 +600,10 @@ function ProfileModal({ memberId, guildId, onClose }: { memberId: string; guildI
           </div>
         );
       })()}
+
+      {guildId && guild && (boot.guildPermissions[guildId] ?? []).includes("MANAGE_ROLES") && (
+        <MemberPermissionsPanel guildId={guildId} memberId={memberId} />
+      )}
 
       {guild && (
         <div className="mt-4">

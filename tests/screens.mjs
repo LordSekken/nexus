@@ -422,6 +422,80 @@ async function main() {
       auditText.toLowerCase().includes("emoji create") && auditText.includes(emojiName),
       auditText.replace(/\s+/g, " ").slice(0, 80),
     );
+    // 11d2. Audit log filters and CSV export
+    await page.waitForSelector('[data-testid="audit-filter-action"]', { timeout: 8000 });
+    const baseHref = await page.locator('[data-testid="audit-export"]').getAttribute("href");
+    const filterControls =
+      (await page.locator('[data-testid="audit-filter-user"]').isVisible()) &&
+      (await page.locator('[data-testid="audit-filter-from"]').isVisible()) &&
+      (await page.locator('[data-testid="audit-filter-to"]').isVisible()) &&
+      (await page.locator('[data-testid="audit-filter-clear"]').isVisible());
+    const emojiOpt = await page.evaluate(() => {
+      const sel = document.querySelector('[data-testid="audit-filter-action"]');
+      if (!sel) return "";
+      const opt = [...sel.options].find((o) => o.value && o.textContent.toLowerCase().includes("emoji"));
+      return opt ? opt.value : "";
+    });
+    if (emojiOpt) await page.locator('[data-testid="audit-filter-action"]').selectOption(emojiOpt);
+    await page.waitForTimeout(900);
+    const filteredAudit = (await hasText(page, "audit-log-screen")).toLowerCase();
+    const filteredHref = await page.locator('[data-testid="audit-export"]').getAttribute("href");
+    await shot(page, `${label}-audit-log-filtered`);
+    check(
+      `screens ${label}: audit log shows action, user and date filters with clear and a CSV export link`,
+      !!baseHref && baseHref.includes("format=csv") && filterControls && !!emojiOpt && filteredAudit.includes("emoji") && !filteredAudit.includes("message delete") && filteredHref.includes("format=csv") && filteredHref.includes("action="),
+      `opt=${emojiOpt} href=${filteredHref}`,
+    );
+    await page.locator('[data-testid="audit-filter-clear"]').click();
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="audit-log-screen"]');
+      return !!el && !el.innerText.toLowerCase().includes("1 entry") && el.innerText.toLowerCase().includes("entries shown");
+    }, undefined, { timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const clearedAudit = (await hasText(page, "audit-log-screen")).toLowerCase();
+    check(`screens ${label}: clearing the audit filters brings the full log back`, clearedAudit.includes("entries shown") && !(await page.locator('[data-testid="audit-filter-action"]').inputValue()), clearedAudit.slice(0, 80));
+
+    // 11d3. Member permissions on a member profile (via Members -> Roles on Juno)
+    await goSection("Members");
+    await page.waitForTimeout(400);
+    const rolesBtn = page.locator('[data-testid="settings-overlay"] button', { hasText: /^Roles$/ }).last();
+    await rolesBtn.click();
+    await page.waitForSelector('[data-testid="member-permissions-screen"]', { timeout: 8000 });
+    await page.locator('[data-testid="member-permissions-screen"]').scrollIntoViewIfNeeded().catch(() => {});
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="member-permissions-screen"]');
+      return !!el && el.innerText.includes("Send Messages");
+    }, undefined, { timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const permText = await hasText(page, "member-permissions-screen");
+    const permRows = await page.locator('[data-testid^="member-perm-row-"]').count();
+    await shot(page, `${label}-member-permissions`);
+    check(
+      `screens ${label}: member profile shows every permission with role-inherited, allow and deny states`,
+      permText.includes("Member permissions") && permText.includes("Send Messages") && permText.includes("Administrator") && permRows >= 20 && (permText.includes("From role") || permText.includes("Not from role")),
+      `rows=${permRows} ${permText.replace(/\s+/g, " ").slice(0, 70)}`,
+    );
+    const effBefore = (await hasText(page, "member-perm-effective-SEND_MESSAGES")).trim();
+    await page.locator('[data-testid="member-perm-deny-SEND_MESSAGES"]').click();
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="member-perm-effective-SEND_MESSAGES"]');
+      return !!el && el.innerText.trim() === "Not allowed";
+    }, undefined, { timeout: 6000 }).catch(() => {});
+    const effDenied = (await hasText(page, "member-perm-effective-SEND_MESSAGES")).trim();
+    await shot(page, `${label}-member-permissions-denied`);
+    await page.locator('[data-testid="member-perm-inherit-SEND_MESSAGES"]').click();
+    await page.waitForFunction((before) => {
+      const el = document.querySelector('[data-testid="member-perm-effective-SEND_MESSAGES"]');
+      return !!el && el.innerText.trim() === before;
+    }, effBefore, { timeout: 6000 }).catch(() => {});
+    const effBack = (await hasText(page, "member-perm-effective-SEND_MESSAGES")).trim();
+    check(
+      `screens ${label}: deny takes Send Messages from the member and inherit gives it back`,
+      effBefore === "Allowed" && effDenied === "Not allowed" && effBack === "Allowed",
+      `${effBefore} -> ${effDenied} -> ${effBack}`,
+    );
+    await page.locator('[aria-label="Close dialog"]:visible').last().click();
+    await page.waitForTimeout(300);
     await page.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Close settings" }).last().click();
     await page.waitForTimeout(300);
 

@@ -421,6 +421,7 @@ export function seed(): Store {
     reports: [],
     interactions: [],
     appCommands: [],
+    memberPermissions: {},
     pushSubscriptions: [],
     screeningAccepted: {},
     events: [

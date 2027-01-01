@@ -500,6 +500,8 @@ export type Store = {
   settings: Record<string, UserSettings>;
   commands: SlashCommand[];
   appCommands: AppCommand[];
+  /** Server-level permission allow/deny per member: guildId -> memberId -> { allow, deny }. */
+  memberPermissions: Record<string, Record<string, { allow: string[]; deny: string[] }>>;
   accounts: Account[];
   sessions: Session[];
   automod: Record<string, AutoModConfig>;

@@ -41,6 +41,7 @@ import type {
   AnnouncementFollow,
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
+import { PERMISSIONS } from "./permissions";
 import { getPendingAutocomplete, listPendingAutocomplete, resolveAutocomplete, waitForAutocomplete } from "./autocomplete";
 import { demoPasswordHash } from "./crypto";
 import { publish, hasSubscriber } from "./events";
@@ -118,6 +119,7 @@ export function getStore(): Store {
 function migrateAuth(s: Store): void {
   if (!Array.isArray(s.announcementFollows)) s.announcementFollows = [];
   if (!Array.isArray(s.appCommands)) s.appCommands = [];
+  if (!s.memberPermissions || typeof s.memberPermissions !== "object") s.memberPermissions = {};
   if (!Array.isArray(s.accounts)) {
     s.accounts = [];
     for (const m of s.members) {
@@ -3654,3 +3656,108 @@ export function answerAutocomplete(id: string, actorId: string, body: Record<str
 }
 
 export { listPendingAutocomplete };
+
+
+/* ------------------------------------------------------------------ */
+/* Member-level permission editing (no role needed)                    */
+/* ------------------------------------------------------------------ */
+
+export type MemberPermissionRow = {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  /** The member gets this permission from a role. */
+  roleInherited: boolean;
+  /** Member-level allow override. */
+  allow: boolean;
+  /** Member-level deny override. */
+  deny: boolean;
+  /** Effective server permission after roles + member overrides. */
+  effective: boolean;
+};
+
+/** Every permission for one member with role-inherited, allow, deny and effective states. */
+export function getMemberPermissions(guildId: string, memberId: string, actorId = ME) {
+  const s = getStore();
+  const guild = requireGuild(s, guildId);
+  requireGuildMember(s, guildId, actorId);
+  requireGuildMember(s, guildId, memberId);
+  const target = getMember(s, memberId);
+  if (!target) throw new ApiError(404, "Member not found");
+  const canEdit = guildPermission(s, guildId, actorId, "MANAGE_ROLES");
+  const roleSet = new Set<string>();
+  let roleAdmin = false;
+  for (const r of s.roles) {
+    if (r.guildId !== guildId) continue;
+    if (r.id === guildId || r.memberIds.includes(memberId)) {
+      for (const p of r.permissions) roleSet.add(p);
+      if (r.permissions.includes("ADMINISTRATOR")) roleAdmin = true;
+    }
+  }
+  const ov = s.memberPermissions?.[guildId]?.[memberId] ?? { allow: [], deny: [] };
+  const isOwner = guild.ownerId === memberId;
+  const permissions: MemberPermissionRow[] = PERMISSIONS.map((p) => {
+    const roleInherited = roleSet.has(p.key);
+    const deny = ov.deny.includes(p.key);
+    const allow = ov.allow.includes(p.key);
+    const base = deny ? false : allow ? true : roleInherited;
+    return {
+      key: p.key,
+      label: p.label,
+      description: p.description,
+      group: p.group,
+      roleInherited,
+      allow,
+      deny,
+      effective: isOwner || roleAdmin ? true : base,
+    };
+  });
+  return {
+    guildId,
+    memberId,
+    memberName: target.name,
+    isAdmin: roleAdmin || isOwner,
+    isOwner,
+    canEdit,
+    permissions,
+  };
+}
+
+/** Allow, deny or inherit (clear) one permission for one member. Needs Manage Roles. */
+export function setMemberPermission(
+  guildId: string,
+  memberId: string,
+  perm: string,
+  state: "allow" | "deny" | "inherit",
+  actorId = ME,
+) {
+  const s = getStore();
+  const guild = requireGuildPerm(s, guildId, actorId, "MANAGE_ROLES");
+  if (guild.ownerId === memberId) throw new ApiError(400, "The server owner always has every permission");
+  requireGuildMember(s, guildId, memberId);
+  if (!PERMISSIONS.some((p) => p.key === perm)) throw new ApiError(400, "Unknown permission");
+  if (state === "allow" && !guildPermission(s, guildId, actorId, perm)) {
+    throw new ApiError(403, `You cannot grant ${perm}: you do not have it yourself`);
+  }
+  s.memberPermissions ??= {};
+  const gm = (s.memberPermissions[guildId] ??= {});
+  const cur = gm[memberId] ?? { allow: [], deny: [] };
+  if (state === "allow") {
+    cur.allow = [...new Set([...cur.allow, perm])];
+    cur.deny = cur.deny.filter((p) => p !== perm);
+  } else if (state === "deny") {
+    cur.deny = [...new Set([...cur.deny, perm])];
+    cur.allow = cur.allow.filter((p) => p !== perm);
+  } else {
+    cur.allow = cur.allow.filter((p) => p !== perm);
+    cur.deny = cur.deny.filter((p) => p !== perm);
+  }
+  if (cur.allow.length === 0 && cur.deny.length === 0) delete gm[memberId];
+  else gm[memberId] = cur;
+  const action = state === "allow" ? "MEMBER_PERMISSION_ALLOW" : state === "deny" ? "MEMBER_PERMISSION_DENY" : "MEMBER_PERMISSION_INHERIT";
+  addAudit(s, guildId, actorId, action, `${getMember(s, memberId)?.name ?? memberId}: ${perm}`);
+  persist(s);
+  publish({ type: "channel.update", guildId });
+  return getMemberPermissions(guildId, memberId, actorId);
+}
