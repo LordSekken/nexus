@@ -339,10 +339,10 @@ async function main() {
 
   // ---------------- Voice + WebRTC: two members in one voice channel ----------------
   // Uses headless fake microphones. Both pages join voice-lounge and must exchange audio.
-  const vA = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone"] });
+  const vA = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone", "camera"] });
   const vB = await browser.newContext({
     viewport: { width: 1280, height: 800 },
-    permissions: ["microphone"],
+    permissions: ["microphone", "camera"],
     extraHTTPHeaders: { "x-nexus-user": "kai" },
   });
   const pA = await vA.newPage();
@@ -393,6 +393,47 @@ async function main() {
     .then(() => true)
     .catch(() => false);
   check("voice: WebRTC audio arrives from the other member", audioOnA);
+
+  // Camera video: A turns on the camera, B must see A's video tile.
+  const camBtn = pA.locator('[data-testid="voice-camera"]');
+  const camShown = (await camBtn.isVisible()) && !(await camBtn.isDisabled());
+  if (camShown) await camBtn.click();
+  const localCam = camShown
+    ? await pA
+        .waitForFunction(
+          () => {
+            const v = document.querySelector('[data-testid="voice-tile-me"] video');
+            return !!v && !!v.srcObject && v.srcObject.getVideoTracks().length > 0 && v.videoWidth > 0;
+          },
+          null,
+          { timeout: 20000 },
+        )
+        .then(() => true)
+        .catch(() => false)
+    : false;
+  check("voice: camera button turns on the local camera tile", localCam);
+  const remoteCam = camShown
+    ? await pB
+        .waitForFunction(
+          () => {
+            const v = document.querySelector('[data-testid="voice-tile-me"] video');
+            return !!v && !!v.srcObject && v.srcObject.getVideoTracks().length > 0 && v.videoWidth > 0;
+          },
+          null,
+          { timeout: 20000 },
+        )
+        .then(() => true)
+        .catch(() => false)
+    : false;
+  check("voice: camera video arrives in the other member's tile", remoteCam);
+  if (camShown) await camBtn.click();
+  const camOff = camShown
+    ? await pA
+        .waitForFunction(() => !document.querySelector('[data-testid="voice-tile-me"] video'), null, { timeout: 8000 })
+        .then(() => true)
+        .catch(() => false)
+    : false;
+  check("voice: camera off returns the tile to the avatar", camOff);
 
   const audioOnB = await pB
     .waitForFunction(

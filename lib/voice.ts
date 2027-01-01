@@ -7,6 +7,7 @@ export type VoiceParticipant = {
   muted: boolean;
   deafened: boolean;
   screen: boolean;
+  camera: boolean;
   joinedAt: string;
 };
 
@@ -92,6 +93,7 @@ export function joinVoice(channelId: string, userId: string): VoiceParticipant[]
       muted: false,
       deafened: false,
       screen: false,
+      camera: false,
       joinedAt: new Date().toISOString(),
     });
     publishState(channelId);
@@ -112,13 +114,14 @@ export function leaveVoice(userId: string): { channelId: string } | null {
 
 export function setVoiceState(
   userId: string,
-  patch: { muted?: boolean; deafened?: boolean; screen?: boolean },
+  patch: { muted?: boolean; deafened?: boolean; screen?: boolean; camera?: boolean },
 ): VoiceParticipant {
   const p = getUserVoice(userId);
   if (!p) throw new ApiError(400, "You are not in a voice channel");
   if (typeof patch.muted === "boolean") p.muted = patch.muted;
   if (typeof patch.deafened === "boolean") p.deafened = patch.deafened;
   if (typeof patch.screen === "boolean") p.screen = patch.screen;
+  if (typeof patch.camera === "boolean") p.camera = patch.camera;
   publishState(p.channelId);
   return p;
 }

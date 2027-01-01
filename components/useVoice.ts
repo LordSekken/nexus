@@ -8,6 +8,7 @@ export type VoiceParticipant = {
   muted: boolean;
   deafened: boolean;
   screen: boolean;
+  camera: boolean;
   joinedAt: string;
 };
 
@@ -19,6 +20,7 @@ export type VoiceApi = {
   muted: boolean;
   deafened: boolean;
   screenSharing: boolean;
+  cameraOn: boolean;
   pttMode: boolean;
   pttHeld: boolean;
   /** Participants per voice channel (all visible rooms). */
@@ -27,7 +29,9 @@ export type VoiceApi = {
   streams: Record<string, MediaStream>;
   localStream: MediaStream | null;
   localScreen: MediaStream | null;
+  localCamera: MediaStream | null;
   canShareScreen: boolean;
+  canCamera: boolean;
   /** Per-person output volume in percent (0-100, default 100). */
   volumes: Record<string, number>;
   setVolume: (userId: string, volume: number) => void;
@@ -36,6 +40,7 @@ export type VoiceApi = {
   toggleMute: () => void;
   toggleDeafen: () => void;
   toggleScreen: () => Promise<void>;
+  toggleCamera: () => Promise<void>;
   setPttHeld: (held: boolean) => void;
 };
 
@@ -67,6 +72,8 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
   const [muted, setMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [localCamera, setLocalCamera] = useState<MediaStream | null>(null);
   const [pttHeld, setPttHeldState] = useState(false);
   const [rooms, setRooms] = useState<Record<string, VoiceParticipant[]>>({});
   const [streams, setStreams] = useState<Record<string, MediaStream>>({});
@@ -87,6 +94,7 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
   voiceRef.current = voiceSettings;
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, Peer>>(new Map());
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
@@ -104,7 +112,7 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
     track.enabled = shouldTalk;
   }, []);
 
-  const postState = useCallback((patch: { muted?: boolean; deafened?: boolean; screen?: boolean }) => {
+  const postState = useCallback((patch: { muted?: boolean; deafened?: boolean; screen?: boolean; camera?: boolean }) => {
     if (!channelRef.current) return;
     void fetch("/api/voice", {
       method: "POST",
@@ -171,6 +179,8 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
       if (local) for (const track of local.getAudioTracks()) pc.addTrack(track, local);
       const screen = screenStreamRef.current;
       if (screen) for (const track of screen.getVideoTracks()) if (track.readyState === "live") pc.addTrack(track, screen);
+      const cam = cameraStreamRef.current;
+      if (cam) for (const track of cam.getVideoTracks()) if (track.readyState === "live") pc.addTrack(track, cam);
 
       pc.onicecandidate = (e) => {
         if (e.candidate) sendSignal(userId, { type: "ice", candidate: e.candidate.toJSON() });
@@ -291,6 +301,12 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
       for (const t of screenStreamRef.current.getTracks()) t.stop();
       screenStreamRef.current = null;
     }
+    if (cameraStreamRef.current) {
+      for (const t of cameraStreamRef.current.getTracks()) t.stop();
+      cameraStreamRef.current = null;
+    }
+    setLocalCamera(null);
+    setCameraOn(false);
     if (localStreamRef.current) {
       for (const t of localStreamRef.current.getTracks()) t.stop();
       localStreamRef.current = null;
@@ -523,9 +539,77 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
     }
   }, [fail, postState, stopScreen]);
 
+  const stopCamera = useCallback(() => {
+    const cam = cameraStreamRef.current;
+    if (!cam) return;
+    const track = cam.getVideoTracks()[0];
+    for (const peer of peersRef.current.values()) {
+      const sender = peer.pc.getSenders().find((s) => s.track === track);
+      if (sender) {
+        try {
+          peer.pc.removeTrack(sender);
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+    for (const t of cam.getTracks()) t.stop();
+    cameraStreamRef.current = null;
+    setLocalCamera(null);
+    setCameraOn(false);
+    postState({ camera: false });
+  }, [postState]);
+
+  const toggleCamera = useCallback(async () => {
+    if (cameraStreamRef.current) {
+      stopCamera();
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || !channelRef.current) {
+      fail("Camera needs a browser with camera access.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
+      const track = stream.getVideoTracks()[0];
+      if (!track) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      track.onended = () => stopCamera();
+      cameraStreamRef.current = stream;
+      setLocalCamera(stream);
+      setCameraOn(true);
+      for (const peer of peersRef.current.values()) {
+        try {
+          peer.pc.addTrack(track, stream);
+        } catch {
+          /* peer is closing */
+        }
+      }
+      postState({ camera: true });
+    } catch (e) {
+      const name = e instanceof DOMException ? e.name : "";
+      if (name === "NotAllowedError") {
+        fail("Camera permission was denied.");
+        return;
+      }
+      if (name === "NotFoundError") {
+        fail("No camera was found on this device.");
+        return;
+      }
+      fail("Could not start the camera.");
+    }
+  }, [fail, postState, stopCamera]);
+
   const canShareScreen = useMemo(() => {
     if (typeof navigator === "undefined") return false;
     return typeof navigator.mediaDevices?.getDisplayMedia === "function";
+  }, []);
+
+  const canCamera = useMemo(() => {
+    if (typeof navigator === "undefined") return false;
+    return typeof navigator.mediaDevices?.getUserMedia === "function";
   }, []);
 
   return {
@@ -535,13 +619,16 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
     muted,
     deafened,
     screenSharing,
+    cameraOn,
     pttMode,
     pttHeld,
     rooms,
     streams,
     localStream,
     localScreen,
+    localCamera,
     canShareScreen,
+    canCamera,
     volumes,
     setVolume,
     join,
@@ -549,6 +636,7 @@ export function useVoice({ meId, pttMode, voiceSettings, onError }: Options): Vo
     toggleMute,
     toggleDeafen,
     toggleScreen,
+    toggleCamera,
     setPttHeld,
   };
 }

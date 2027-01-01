@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST { action: "join", channelId } | { action: "leave" } | { action: "state", muted?, deafened?, screen? } */
+/** POST { action: "join", channelId } | { action: "leave" } | { action: "state", muted?, deafened?, screen?, camera? } */
 export async function POST(req: NextRequest) {
   try {
     const actor = actorId(req);
@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
         muted: typeof data.muted === "boolean" ? data.muted : undefined,
         deafened: typeof data.deafened === "boolean" ? data.deafened : undefined,
         screen: typeof data.screen === "boolean" ? data.screen : undefined,
+        camera: typeof data.camera === "boolean" ? data.camera : undefined,
       });
       return json({ ok: true, me: p, participants: channelParticipants(p.channelId), voice: getVisibleVoiceState(actor) });
     }

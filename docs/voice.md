@@ -52,7 +52,8 @@ fails and the call stays silent. A production/internet deployment needs:
 
 ## Limits to know
 
-- No camera video yet: voice plus screen share video only.
+- Camera video: the camera button turns on `getUserMedia({ video })`. The video track is added to every peer connection and each member's tile shows their camera; screen share takes the tile first when both are on. Remote camera tiles are muted in the page because the voice audio plays through the hidden audio element.
+- Camera across the internet needs the same TURN relay as voice and screen share (see the TURN section). On the local network and on one PC it works without TURN. Mobile Chrome cannot screen share, but it can use the camera on HTTPS or localhost.
 - The mesh means every participant sends audio to every other participant; fine for a small
   friend group (up to about 5–6 people per call), heavier beyond that.
 - Room membership is in memory. A server restart ends active calls; the store itself is on disk.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Headphones, Mic, MicOff, PhoneOff, ScreenShare, Volume2 } from "@/components/icons";
+import { Headphones, Mic, MicOff, PhoneOff, ScreenShare, Video, Volume2 } from "@/components/icons";
 import Avatar, { presenceOf } from "@/components/Avatar";
 import { useApp } from "@/components/AppContext";
 import type { Channel } from "@/lib/types";
@@ -70,7 +70,7 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
           </p>
         )}
         <p className="max-w-sm text-[11px] text-muted">
-          Voice, video tiles and screen share use WebRTC peer-to-peer. Works on this machine and same-network calls; internet
+          Voice, camera video, screen share and video tiles use WebRTC peer-to-peer. Works on this machine and same-network calls; internet
           calls need a TURN server.
         </p>
       </div>
@@ -94,9 +94,11 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
             if (!m) return null;
             const p = id === boot.me ? null : participants.find((x) => x.userId === id);
             const stream = voice.streams[id];
-            const showRemoteVideo = !!p?.screen && !!stream && stream.getVideoTracks().length > 0;
+            const showRemoteScreen = !!p?.screen && !!stream && stream.getVideoTracks().length > 0;
+            const showRemoteCamera = !showRemoteScreen && !!p?.camera && !!stream && stream.getVideoTracks().length > 0;
             const isMe = id === boot.me;
             const showLocalScreen = isMe && voice.screenSharing && !!voice.localScreen;
+            const showLocalCamera = isMe && !showLocalScreen && voice.cameraOn && !!voice.localCamera;
             const isMuted = isMe ? voice.muted || voice.deafened : !!p?.muted || !!p?.deafened;
             return (
               <div
@@ -108,8 +110,12 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
               >
                 {showLocalScreen && voice.localScreen ? (
                   <VideoTile stream={voice.localScreen} muted label={`${m.name} screen share`} />
-                ) : showRemoteVideo && stream ? (
-                  <VideoTile stream={stream} label={`${m.name} screen share`} />
+                ) : showLocalCamera && voice.localCamera ? (
+                  <VideoTile stream={voice.localCamera} muted label={`${m.name} camera`} />
+                ) : showRemoteScreen && stream ? (
+                  <VideoTile stream={stream} muted label={`${m.name} screen share`} />
+                ) : showRemoteCamera && stream ? (
+                  <VideoTile stream={stream} muted label={`${m.name} camera`} />
                 ) : (
                   <Avatar name={m.name} color={m.color} size={64} presence={presenceOf(m)} bot={m.bot} />
                 )}
@@ -120,6 +126,7 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
                   </span>
                   {isMuted && <MicOff size={12} className="text-[var(--c-dnd)]" />}
                   {(p?.screen || showLocalScreen) && <ScreenShare size={12} className="text-[var(--c-online)]" />}
+                  {(showLocalCamera || showRemoteCamera) && <Video size={12} className="text-[var(--c-online)]" />}
                 </span>
               </div>
             );
@@ -181,6 +188,20 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
           className={`rounded-full p-2.5 ring-accent ${voice.deafened ? "bg-[var(--c-dnd)] text-white" : "bg-input text-muted hover:text-primary"}`}
         >
           <Headphones size={18} />
+        </button>
+        <button
+          type="button"
+          onClick={() => void voice.toggleCamera()}
+          aria-pressed={voice.cameraOn}
+          aria-label={voice.cameraOn ? "Turn camera off" : "Turn camera on"}
+          title={voice.canCamera ? "Toggle camera" : "Camera is not available in this browser"}
+          data-testid="voice-camera"
+          disabled={!voice.canCamera}
+          className={`rounded-full p-2.5 ring-accent disabled:opacity-40 ${
+            voice.cameraOn ? "bg-[var(--c-accent)] text-white" : "bg-input text-muted hover:text-primary"
+          }`}
+        >
+          <Video size={18} />
         </button>
         <button
           type="button"
