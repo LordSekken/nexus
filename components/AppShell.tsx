@@ -482,6 +482,39 @@ export default function AppShell({ bootstrap }: Props) {
                   <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--c-divider)] px-3 pt-safe">
                     <MessageSquare size={18} className="text-muted" />
                     <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-header">{thread.name}</span>
+                    {(thread.tags ?? []).slice(0, 3).map((t) => (
+                      <span key={t} data-testid={`thread-tag-${t}`} className="hidden max-w-[90px] truncate rounded-full bg-[var(--c-accent)]/20 px-2 py-0.5 text-[11px] font-medium text-accent sm:inline">
+                        {t}
+                      </span>
+                    ))}
+                    {thread.postResolved && (
+                      <span data-testid="thread-resolved" className="rounded-full bg-[var(--c-online)]/20 px-2 py-0.5 text-[11px] font-semibold text-[var(--c-online)]">
+                        Resolved
+                      </span>
+                    )}
+                    {(() => {
+                      const parent = thread.parentId ? boot.channels.find((c) => c.id === thread.parentId) : undefined;
+                      if (parent?.type !== "forum") return null;
+                      const canResolve = thread.ownerId === boot.me || (boot.channelPermissions[parent.id] ?? []).includes("MANAGE_THREADS");
+                      if (!canResolve) return null;
+                      return (
+                        <button
+                          type="button"
+                          data-testid="thread-resolve"
+                          onClick={async () => {
+                            const res = await fetch(`/api/threads/${thread.id}/resolve`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ resolved: !thread.postResolved }),
+                            });
+                            if (res.ok) await refresh();
+                          }}
+                          className="shrink-0 rounded bg-input px-2 py-1 text-[11px] font-semibold text-primary ring-accent"
+                        >
+                          {thread.postResolved ? "Reopen" : "Resolve"}
+                        </button>
+                      );
+                    })()}
                     <span className="hidden text-xs text-muted sm:block">Thread</span>
                     <button type="button" onClick={() => setThreadId(null)} aria-label="Close thread" className="rounded p-1.5 text-muted hover:text-primary">
                       <X size={18} />

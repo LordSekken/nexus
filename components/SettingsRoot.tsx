@@ -1923,7 +1923,34 @@ function ChannelScreen({
                       <option value="latest">Newest posts</option>
                     </select>
                   </Field>
+                  <Field label="Archive posts after inactivity" hint="Posts with no new messages for this long are archived automatically.">
+                    <select
+                      data-testid="forum-archive-select"
+                      value={String(form.forumArchiveHours ?? channel.forumArchiveHours ?? 0)}
+                      disabled={!canManage}
+                      onChange={(e) => setForm({ ...form, forumArchiveHours: e.target.value })}
+                      className={inputCls}
+                    >
+                      <option value="0">Off</option>
+                      <option value="24">1 day</option>
+                      <option value="72">3 days</option>
+                      <option value="168">7 days</option>
+                      <option value="336">2 weeks</option>
+                      <option value="720">30 days</option>
+                    </select>
+                  </Field>
                 </>
+              )}
+              {(channel.type === "text" || channel.type === "announcement") && (
+                <Field label="Thread tags" hint="Comma separated tags members can add to threads here, for example: question, solved. Leave empty to allow any tag.">
+                  <input
+                    data-testid="thread-tags-input"
+                    value={form.threadTags ?? (channel.threadTags ?? []).join(", ")}
+                    disabled={!canManage}
+                    onChange={(e) => setForm({ ...form, threadTags: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
               )}
               <Field label="Slowmode" hint="Members without Manage Messages must wait this long between messages. The send box shows a countdown.">
                 {(() => {
@@ -1972,6 +1999,8 @@ function ChannelScreen({
                         categoryId: form.categoryId !== undefined ? form.categoryId || null : undefined,
                         forumTags: form.forumTags !== undefined && channel.type === "forum" ? form.forumTags.split(",").map((t) => t.trim()).filter(Boolean) : undefined,
                         forumSort: channel.type === "forum" ? form.forumSort ?? channel.forumSort ?? "activity" : undefined,
+                        forumArchiveHours: channel.type === "forum" ? Number(form.forumArchiveHours ?? channel.forumArchiveHours ?? 0) : undefined,
+                        threadTags: channel.type === "text" || channel.type === "announcement" ? (form.threadTags ?? (channel.threadTags ?? []).join(", ")).split(",").map((t) => t.trim()).filter(Boolean) : undefined,
                       }),
                     });
                     const data = (await res.json().catch(() => ({}))) as { error?: string };

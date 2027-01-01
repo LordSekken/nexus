@@ -1163,6 +1163,8 @@ export function updateChannel(
     nsfw?: boolean;
     forumTags?: string[];
     forumSort?: "latest" | "activity";
+    forumArchiveHours?: number;
+    threadTags?: string[];
   },
   actorId = ME,
 ): Channel {
@@ -1192,6 +1194,19 @@ export function updateChannel(
   if (patch.forumSort !== undefined) {
     if (patch.forumSort !== "latest" && patch.forumSort !== "activity") throw new ApiError(400, "forumSort must be latest or activity");
     ch.forumSort = patch.forumSort;
+  }
+  if (patch.forumArchiveHours !== undefined) {
+    if (ch.type !== "forum") throw new ApiError(400, "Only forum channels have auto-archive");
+    const hours = Number(patch.forumArchiveHours);
+    if (!Number.isFinite(hours) || hours < 0) throw new ApiError(400, "forumArchiveHours must be 0 or more hours");
+    ch.forumArchiveHours = Math.min(24 * 365, Math.round(hours));
+    addAudit(s, ch.guildId, actorId, "CHANNEL_UPDATE", `#${ch.name} auto-archive`, ch.forumArchiveHours ? `${ch.forumArchiveHours} hours` : "off");
+  }
+  if (patch.threadTags !== undefined) {
+    if (ch.type !== "text" && ch.type !== "announcement") throw new ApiError(400, "Only text and announcement channels have thread tags");
+    const list = [...new Set((Array.isArray(patch.threadTags) ? patch.threadTags : []).map((t) => String(t).trim().slice(0, 24)).filter(Boolean))].slice(0, 20);
+    ch.threadTags = list;
+    addAudit(s, ch.guildId, actorId, "CHANNEL_UPDATE", `#${ch.name} thread tags`, list.join(", ") || "any");
   }
   if (patch.categoryId !== undefined) {
     if (patch.categoryId && !s.categories.some((c) => c.id === patch.categoryId && c.guildId === ch.guildId)) {
@@ -1264,9 +1279,22 @@ export function createThread(channelId: string, input: { name: string; messageId
   const name = (input.name ?? "").trim().slice(0, 80);
   if (!name) throw new ApiError(400, "Thread name is required");
   let tags: string[] | undefined;
+  const seenTags = new Set<string>();
+  const cleanTags: string[] = [];
+  for (const raw of input.tags ?? []) {
+    const t = String(raw).trim().slice(0, 24);
+    if (!t || seenTags.has(t.toLowerCase())) continue;
+    seenTags.add(t.toLowerCase());
+    cleanTags.push(t);
+  }
+  cleanTags.splice(5);
   if (parent.type === "forum") {
     const allowed = parent.forumTags ?? [];
-    tags = [...new Set((input.tags ?? []).map((t) => String(t).trim()).filter((t) => allowed.includes(t)))].slice(0, 5);
+    tags = cleanTags.filter((t) => allowed.includes(t));
+  } else if (cleanTags.length > 0) {
+    const allowed = parent.threadTags ?? [];
+    const picked = allowed.length > 0 ? cleanTags.filter((t) => allowed.includes(t)) : cleanTags;
+    if (picked.length > 0) tags = picked;
   }
   const thread: Channel = {
     id: nextId(s, "t"),
@@ -2898,7 +2926,49 @@ export type ForumPostView = {
   messageCount: number;
   createdAt: string;
   lastActivityAt: string;
+  resolved: boolean;
 };
+
+/** Auto-archive forum posts with no activity for forum.forumArchiveHours. Returns how many were archived. */
+export function autoArchiveForumPosts(channelId: string, nowMs = Date.now()): number {
+  const s = getStore();
+  const forum = s.channels.find((c) => c.id === channelId);
+  if (!forum || forum.type !== "forum" || !forum.forumArchiveHours || forum.forumArchiveHours <= 0) return 0;
+  const cutoff = nowMs - forum.forumArchiveHours * 3600 * 1000;
+  let count = 0;
+  for (const t of s.channels) {
+    if (t.type !== "thread" || t.parentId !== forum.id || t.archived) continue;
+    const msgs = s.messages.filter((m) => m.channelId === t.id);
+    const last = msgs.reduce((a, m) => (m.ts > a ? m.ts : a), t.createdAt ?? "");
+    if (new Date(last).getTime() < cutoff) {
+      t.archived = true;
+      t.archivedAt = new Date(nowMs).toISOString();
+      t.archivedBySystem = true;
+      count++;
+    }
+  }
+  if (count > 0) {
+    addAudit(s, forum.guildId!, ME, "THREAD_ARCHIVE", `#${forum.name}: ${count} inactive post${count === 1 ? "" : "s"}`);
+    persist(s);
+    publish({ type: "channel.update", guildId: forum.guildId, channelId: forum.id });
+  }
+  return count;
+}
+
+/** Mark a forum post resolved or open again (author or Manage Threads). */
+export function setForumPostResolved(threadId: string, resolved: boolean, actorId = ME): Channel {
+  const s = getStore();
+  const thread = requireChannel(s, threadId);
+  if (thread.type !== "thread") throw new ApiError(400, "Only threads and forum posts can be resolved");
+  const parent = thread.parentId ? s.channels.find((c) => c.id === thread.parentId) : undefined;
+  if (!parent || parent.type !== "forum") throw new ApiError(400, "Only forum posts can be marked resolved");
+  if (thread.ownerId !== actorId) requireChannelPerm(s, parent.id, actorId, "MANAGE_THREADS");
+  thread.postResolved = !!resolved;
+  addAudit(s, parent.guildId!, actorId, resolved ? "POST_RESOLVED" : "POST_REOPENED", `${thread.name} (#${parent.name})`);
+  persist(s);
+  publish({ type: "channel.update", guildId: parent.guildId, channelId: parent.id, data: { thread } });
+  return thread;
+}
 
 /** Posts of a forum channel (threads with their first message) sorted by newest or latest activity. */
 export function getForumPosts(channelId: string, opts: { sort?: string; tag?: string } = {}, viewerId = ME): ForumPostView[] {
@@ -2906,6 +2976,8 @@ export function getForumPosts(channelId: string, opts: { sort?: string; tag?: st
   const forum = requireChannel(s, channelId);
   if (forum.type !== "forum") throw new ApiError(400, "Not a forum channel");
   requireChannelAccess(s, channelId, viewerId);
+  // Archive posts that have had no activity for the forum's archive-after setting.
+  autoArchiveForumPosts(channelId);
   const sort = opts.sort === "latest" ? "latest" : opts.sort === "activity" ? "activity" : forum.forumSort === "latest" ? "latest" : "activity";
   const tag = (opts.tag ?? "").trim();
   const posts: ForumPostView[] = [];
@@ -2927,6 +2999,7 @@ export function getForumPosts(channelId: string, opts: { sort?: string; tag?: st
       messageCount: msgs.length,
       createdAt: t.createdAt ?? first?.ts ?? new Date(0).toISOString(),
       lastActivityAt: last?.ts ?? t.createdAt ?? new Date(0).toISOString(),
+      resolved: !!t.postResolved,
     });
   }
   posts.sort((a, b) => (sort === "latest" ? b.createdAt.localeCompare(a.createdAt) : b.lastActivityAt.localeCompare(a.lastActivityAt)) || b.id.localeCompare(a.id));

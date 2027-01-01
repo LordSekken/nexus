@@ -21,6 +21,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const thread = createThread(id, {
       name: typeof data.name === "string" ? data.name : "",
       messageId: typeof data.messageId === "string" ? data.messageId : undefined,
+      tags: Array.isArray(data.tags) ? data.tags.map(String) : undefined,
       actorId: actorId(req),
     });
     return json({ thread }, 201);

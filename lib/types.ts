@@ -131,8 +131,16 @@ export type Channel = {
   forumTags?: string[];
   /** Forum channels: default sort order. */
   forumSort?: "latest" | "activity";
-  /** Forum posts (threads in a forum): chosen tags. */
+  /** Forum posts and threads: chosen tags. */
   tags?: string[];
+  /** Text/announcement channels: tags a normal thread can use (optional, empty = any tag). */
+  threadTags?: string[];
+  /** Forum channels: auto-archive posts with no activity after this many hours (0 = off). */
+  forumArchiveHours?: number;
+  /** Forum posts: marked resolved by the author or a moderator. */
+  postResolved?: boolean;
+  /** Threads archived by the forum auto-archive setting. */
+  archivedBySystem?: boolean;
   createdAt?: string;
   position?: number;
   dm?: boolean;

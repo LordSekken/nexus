@@ -34,6 +34,8 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
         nsfw: typeof data.nsfw === "boolean" ? data.nsfw : undefined,
         forumTags: Array.isArray(data.forumTags) ? data.forumTags.map(String) : undefined,
         forumSort: data.forumSort === "latest" || data.forumSort === "activity" ? data.forumSort : undefined,
+        forumArchiveHours: data.forumArchiveHours !== undefined ? Number(data.forumArchiveHours) : undefined,
+        threadTags: Array.isArray(data.threadTags) ? data.threadTags.map(String) : undefined,
       },
       actorId(req),
     );

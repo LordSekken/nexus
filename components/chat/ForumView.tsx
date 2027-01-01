@@ -17,6 +17,7 @@ type Post = {
   messageCount: number;
   createdAt: string;
   lastActivityAt: string;
+  resolved: boolean;
 };
 
 function when(iso: string): string {
@@ -47,6 +48,37 @@ export default function ForumView({ channel }: { channel: Channel }) {
   const [content, setContent] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [layout, setLayout] = useState<"list" | "gallery">(() => {
+    try {
+      return localStorage.getItem("nexus-forum-layout") === "gallery" ? "gallery" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const canModerate = canChannel(channel.id, "MANAGE_THREADS");
+
+  function pickLayout(next: "list" | "gallery") {
+    setLayout(next);
+    try {
+      localStorage.setItem("nexus-forum-layout", next);
+    } catch {
+      /* private mode */
+    }
+  }
+
+  async function toggleResolved(p: Post) {
+    const res = await fetch(`/api/threads/${p.id}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resolved: !p.resolved }),
+    });
+    if (!res.ok) {
+      toast("Could not update the post");
+      return;
+    }
+    toast(p.resolved ? "Post reopened" : "Post resolved");
+    await load();
+  }
 
   const load = useCallback(async () => {
     const qs = new URLSearchParams({ sort });
@@ -117,6 +149,26 @@ export default function ForumView({ channel }: { channel: Channel }) {
             </span>
             <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold text-header">{channel.name}</h2>
             <span className="rounded-full bg-[var(--c-side)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Forum</span>
+            <div className="flex rounded-md bg-[var(--c-side)] p-0.5 text-xs" role="group" aria-label="Post layout">
+              <button
+                type="button"
+                aria-pressed={layout === "list"}
+                data-testid="forum-layout-list"
+                onClick={() => pickLayout("list")}
+                className={`rounded px-2 py-1 ring-accent ${layout === "list" ? "bg-accent text-white" : "text-muted hover:text-primary"}`}
+              >
+                List
+              </button>
+              <button
+                type="button"
+                aria-pressed={layout === "gallery"}
+                data-testid="forum-layout-gallery"
+                onClick={() => pickLayout("gallery")}
+                className={`rounded px-2 py-1 ring-accent ${layout === "gallery" ? "bg-accent text-white" : "text-muted hover:text-primary"}`}
+              >
+                Gallery
+              </button>
+            </div>
             {canPost && (
               <button
                 type="button"
@@ -251,26 +303,44 @@ export default function ForumView({ channel }: { channel: Channel }) {
               </p>
             </div>
           )}
-          <div className="flex flex-col gap-2" data-testid="forum-posts">
+          <div
+            className={layout === "gallery" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" : "flex flex-col gap-2"}
+            data-testid={layout === "gallery" ? "forum-gallery" : "forum-list"}
+          >
             {(shown ?? []).map((p) => {
               const author = boot.members.find((m) => m.id === p.authorId);
+              const canResolve = p.authorId === boot.me || canModerate;
               return (
-                <button
+                <div
                   key={p.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => openThread(p.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openThread(p.id);
+                    }
+                  }}
                   data-testid={`forum-post-${p.id}`}
-                  className="rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] p-3 text-left ring-accent hover:bg-hover"
+                  className={`cursor-pointer rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] p-3 text-left ring-accent hover:bg-hover ${
+                    p.resolved ? "border-l-4 border-l-[var(--c-online)]" : ""
+                  } ${layout === "gallery" ? "flex min-h-[150px] flex-col" : ""}`}
                 >
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 flex-1 break-words text-[15px] font-semibold text-header">{p.name}</span>
+                    <span className={`min-w-0 flex-1 break-words font-semibold text-header ${layout === "gallery" ? "text-base" : "text-[15px]"}`}>{p.name}</span>
+                    {p.resolved && (
+                      <span data-testid={`forum-resolved-${p.id}`} className="rounded-full bg-[var(--c-online)]/20 px-2 py-0.5 text-[11px] font-semibold text-[var(--c-online)]">
+                        Resolved
+                      </span>
+                    )}
                     {p.tags.map((t) => (
                       <span key={t} className="rounded-full bg-[var(--c-accent)]/20 px-2 py-0.5 text-[11px] font-medium text-accent">
                         {t}
                       </span>
                     ))}
                   </span>
-                  <span className="mt-1 block truncate text-sm text-muted">{p.snippet}</span>
+                  <span className={`mt-1 block text-sm text-muted ${layout === "gallery" ? "line-clamp-4 flex-1 whitespace-pre-wrap" : "truncate"}`}>{p.snippet}</span>
                   <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
                     <span className="flex items-center gap-1.5">
                       <Avatar name={author?.name ?? p.authorName} color={author?.color ?? "#6b8afd"} size={18} />
@@ -281,8 +351,21 @@ export default function ForumView({ channel }: { channel: Channel }) {
                       {p.replyCount} {p.replyCount === 1 ? "reply" : "replies"}
                     </span>
                     <span>last activity {when(p.lastActivityAt)}</span>
+                    {canResolve && (
+                      <button
+                        type="button"
+                        data-testid={`forum-resolve-${p.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleResolved(p);
+                        }}
+                        className="ml-auto rounded bg-input px-2 py-0.5 text-[11px] font-semibold text-primary ring-accent"
+                      >
+                        {p.resolved ? "Reopen" : "Mark resolved"}
+                      </button>
+                    )}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
