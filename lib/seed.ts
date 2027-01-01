@@ -27,7 +27,7 @@ export function hoursAgo(h: number): string {
 
 export function defaultSettings(): UserSettings {
   return {
-    theme: "midnight",
+    theme: "dark",
     fontScale: 100,
     messageDisplay: "cozy",
     language: "en-US",

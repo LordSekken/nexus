@@ -680,7 +680,7 @@ export function updateGuild(guildId: string, patch: Partial<Pick<Guild, "name" |
     if (!name) throw new ApiError(400, "Server name is required");
     guild.name = name;
   }
-  if (patch.icon !== undefined) guild.icon = patch.icon.slice(0, 4) || null;
+  if (patch.icon !== undefined) guild.icon = (patch.icon ?? "").slice(0, 4) || null;
   if (patch.description !== undefined) guild.description = patch.description.slice(0, 200);
   if (patch.color !== undefined) guild.color = patch.color.slice(0, 20);
   addAudit(s, guildId, actorId, "GUILD_UPDATE", guild.name);
@@ -1019,7 +1019,7 @@ export function setOverwrite(
   if (input.targetType === "role" && !s.roles.some((r) => r.id === input.targetId && r.guildId === guildId)) {
     throw new ApiError(404, "Role not found");
   }
-  let ow = s.overwrites.find(
+  let ow: PermissionOverwrite | undefined = s.overwrites.find(
     (o) => o.channelId === targetId && o.targetType === input.targetType && o.targetId === input.targetId,
   );
   if (!ow) {
@@ -1031,8 +1031,9 @@ export function setOverwrite(
   if (input.state === "allow") ow.allow.push(input.perm);
   if (input.state === "deny") ow.deny.push(input.perm);
   if (ow.allow.length === 0 && ow.deny.length === 0) {
-    s.overwrites = s.overwrites.filter((o) => o !== ow);
-    ow = null;
+    const gone = ow;
+    s.overwrites = s.overwrites.filter((o) => o !== gone);
+    ow = undefined;
   }
   const targetName =
     input.targetType === "role"
@@ -1040,7 +1041,7 @@ export function setOverwrite(
       : getMember(s, input.targetId)?.name ?? input.targetId;
   addAudit(s, guildId, actorId, "PERMISSION_UPDATE", `${ch ? "#" + ch.name : cat ? cat.name : targetId} · ${targetName}`, `${input.perm} = ${input.state}`);
   persist(s);
-  return ow;
+  return ow ?? null;
 }
 
 /** Compute a member's effective permission in a channel (used by the settings UI and tests). */

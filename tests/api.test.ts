@@ -69,7 +69,7 @@ describe("API routes", () => {
     const { status, data } = await call(bootstrapGET as unknown as Handler, "/api/bootstrap", { method: "GET" });
     expect(status).toBe(200);
     expect(data.guilds.length).toBeGreaterThan(1);
-    expect(data.settings.theme).toBe("midnight");
+    expect(data.settings.theme).toBe("dark");
     expect(data.unreadByChannel.general).toBeGreaterThan(0);
     expect(data.me).toBe("me");
   });

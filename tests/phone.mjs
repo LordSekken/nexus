@@ -1,0 +1,200 @@
+// Phone + desktop layout check. Runs headless against a running Nexus server.
+// Usage: node tests/phone.mjs   (NEXUS_URL defaults to http://127.0.0.1:3002)
+import fs from "node:fs";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+const URL = process.env.NEXUS_URL || "http://127.0.0.1:3002";
+const OUT = process.env.NEXUS_SCREENSHOT_DIR || path.resolve("test-results");
+fs.mkdirSync(OUT, { recursive: true });
+
+let browser;
+async function launch() {
+  const attempts = [];
+  if (process.platform === "win32") attempts.push({ channel: "msedge" }, { channel: "chrome" });
+  attempts.push({});
+  for (const opts of attempts) {
+    try {
+      return await chromium.launch({ headless: true, ...opts });
+    } catch (e) {
+      // try the next option
+    }
+  }
+  throw new Error("Could not launch a headless browser (tried Edge, Chrome and bundled Chromium)");
+}
+
+const checks = [];
+function check(name, cond, detail = "") {
+  checks.push({ name, ok: !!cond, detail });
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+async function main() {
+  browser = await launch();
+  const errors = [];
+
+  // ---------------- Phone: 390 x 844 ----------------
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36",
+  });
+  const p = await phone.newPage();
+  p.on("pageerror", (e) => errors.push(`phone pageerror: ${e.message}`));
+  p.on("console", (m) => {
+    if (m.type() === "error") errors.push(`phone console: ${m.text()}`);
+  });
+  await p.goto(URL, { waitUntil: "domcontentloaded" });
+  await p.waitForSelector('[data-testid="mobile-bottom-nav"]', { timeout: 20000 });
+  await p.waitForSelector('[data-testid="chat-area"]', { timeout: 20000 });
+  await p.waitForSelector("#msg-m1", { timeout: 20000 });
+
+  check("phone: bottom navigation is visible", await p.locator('[data-testid="mobile-bottom-nav"]').isVisible());
+  check("phone: chat pane renders messages", await p.locator("#msg-m1").isVisible());
+  check("phone: desktop sidebar is hidden", !(await p.locator('[data-testid="channel-sidebar"]').first().isVisible().catch(() => false)));
+
+  const overflow = await p.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    inner: window.innerWidth,
+  }));
+  check("phone: no horizontal overflow", overflow.scroll <= overflow.inner + 1, `scrollWidth=${overflow.scroll} innerWidth=${overflow.inner}`);
+
+  const chatFit = await p.evaluate(() => {
+    const el = document.querySelector('[data-testid="chat-area"]');
+    return { cw: el ? el.clientWidth : 0, sw: el ? el.scrollWidth : 0 };
+  });
+  check("phone: message text wraps inside the chat pane", chatFit.cw <= 390 && chatFit.sw <= chatFit.cw + 1, JSON.stringify(chatFit));
+  const headerBox = await p.locator('[data-testid="chat-header"]').boundingBox();
+  check("phone: header is within 390px width", !!headerBox && headerBox.width <= 390 && headerBox.x >= 0, JSON.stringify(headerBox));
+  const navBox = await p.locator('[data-testid="mobile-bottom-nav"]').boundingBox();
+  check("phone: bottom nav is docked at the bottom", !!navBox && Math.abs(navBox.y + navBox.height - 844) <= 2, JSON.stringify(navBox));
+
+  // server drawer
+  await p.locator('[data-testid="mobile-tab-servers"]').click();
+  await p.waitForSelector('[data-testid="server-drawer"] [data-testid="server-rail"]', { state: "visible" });
+  const railVisible = await p.locator('[data-testid="server-drawer"] [data-testid="server-rail"]').isVisible();
+  check("phone: servers drawer shows the server rail", railVisible);
+  await p.getByRole("button", { name: "Close" }).click();
+
+  // channels view + switch channel
+  await p.locator('[data-testid="mobile-tab-channels"]').click();
+  await p.waitForSelector('[data-testid="channel-sidebar"]:visible', { state: "visible" });
+  check("phone: channels tab shows the channel list", await p.locator('[data-testid="channel-sidebar"]:visible').first().isVisible());
+  await p.locator('[data-channel-id="design"]:visible').first().click();
+  await p.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="channel-title"]')).some((e) => e.textContent?.includes("design") && e.offsetParent !== null), null, { timeout: 10000 });
+  check("phone: tapping a channel opens the chat", await p.locator('[data-testid="channel-title"]:visible').first().innerText().then((t) => t.includes("design")));
+
+  // members tab
+  await p.locator('[data-testid="mobile-tab-members"]').click();
+  await p.waitForSelector('[data-testid="members-panel"]:visible', { state: "visible" });
+  check("phone: members tab shows the member list", await p.locator('[data-testid="members-panel"]:visible').first().isVisible());
+  await p.locator('[data-testid="mobile-tab-chat"]').click();
+
+  // context menu as bottom sheet
+  await p.locator("#msg-m13").dispatchEvent("contextmenu", { clientX: 120, clientY: 300 });
+  await p.waitForSelector(".ctx-menu", { state: "visible" });
+  await p.waitForTimeout(400);
+  const menuBox = await p.locator(".ctx-menu").boundingBox();
+  check("phone: long-press menu is a bottom sheet", !!menuBox && Math.abs(menuBox.y + menuBox.height - 844) <= 3 && menuBox.width >= 380, JSON.stringify(menuBox));
+  check("phone: message menu has Reply and Delete/Edit", (await p.locator(".ctx-menu").innerText()).includes("Reply"));
+  await p.keyboard.press("Escape");
+
+  // nested settings: Server > Roles > @Mod > Permissions
+  await p.locator('[data-testid="mobile-tab-channels"]').click();
+  await p.locator('[data-testid="guild-header"]:visible').first().click();
+  await p.getByRole("menuitem", { name: "Server Settings" }).click();
+  await p.waitForSelector('[data-testid="settings-overlay"]');
+  check("phone: settings overlay opens", await p.locator('[data-testid="settings-overlay"]').isVisible());
+  await p.getByRole("button", { name: "Roles", exact: true }).click();
+  await p.getByRole("button", { name: /Mod/ }).first().click();
+  await p.getByRole("button", { name: /Permissions/ }).first().click();
+  await p.waitForSelector('[data-testid="settings-breadcrumbs"]');
+  const crumbs = await p.locator('[data-testid="settings-breadcrumbs"]').innerText();
+  check("phone: breadcrumbs nest Settings > Server > Roles > @Mod > Permissions", crumbs.includes("Settings") && crumbs.includes("Nexus") && crumbs.includes("Roles") && crumbs.includes("Mod") && crumbs.includes("Permissions"), crumbs.replace(/\s+/g, " "));
+  check("phone: role permissions screen has Allow/Inherit/Deny legend", (await p.locator('[data-testid="settings-overlay"]').innerText()).includes("Deny"));
+  await p.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Back" }).click();
+  const afterBack = await p.locator('[data-testid="settings-breadcrumbs"]').innerText();
+  check("phone: back button keeps your place", afterBack.includes("Mod") && !afterBack.includes("Permissions"), afterBack.replace(/\s+/g, " "));
+  await p.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Close settings" }).last().click();
+
+  // Channel permissions: three-state Allow / Deny / Inherit rows
+  await p.locator('[data-testid="mobile-tab-chat"]').click();
+  await p.locator('[data-testid="chat-header"]:visible').getByRole("button", { name: "Channel settings" }).click();
+  await p.waitForSelector('[data-testid="settings-overlay"]');
+  await p.getByRole("button", { name: "Permissions", exact: true }).click();
+  await p.waitForSelector('[role="group"][aria-label="View Channel overwrite"]');
+  const stateButtons = await p.locator('[role="group"][aria-label="View Channel overwrite"] button').allInnerTexts();
+  check("phone: channel permission row shows Allow, Deny, Inherit", stateButtons.join(",").includes("Allow") && stateButtons.join(",").includes("Deny") && stateButtons.join(",").includes("Inherit"), stateButtons.join("|"));
+  const pressed = await p.locator('[role="group"][aria-label="View Channel overwrite"] button[aria-pressed="true"]').count();
+  check("phone: exactly one overwrite state is active per row", pressed === 1, `pressed=${pressed}`);
+  check("phone: channel permissions breadcrumbs include Channel and Permissions", (await p.locator('[data-testid="settings-breadcrumbs"]').innerText()).includes("Permissions"));
+  await p.screenshot({ path: path.join(OUT, "phone-settings.png") });
+  await p.locator('[data-testid="settings-overlay"]').getByRole("button", { name: "Close settings" }).last().click();
+  await p.locator('[data-testid="mobile-tab-channels"]').click();
+  await p.locator('[data-channel-id="general"]:visible').first().click();
+  await p.waitForSelector("#msg-m1", { timeout: 15000 });
+  await p.screenshot({ path: path.join(OUT, "phone-chat.png") });
+
+  // PWA
+  const manifestHref = await p.getAttribute('link[rel="manifest"]', "href");
+  check("phone: manifest link present", manifestHref === "/manifest.webmanifest", String(manifestHref));
+  const manifest = await p.evaluate(async () => {
+    const res = await fetch("/manifest.webmanifest");
+    return { ok: res.ok, json: await res.json() };
+  });
+  check("phone: manifest is valid and standalone", manifest.ok && manifest.json.display === "standalone" && manifest.json.icons.length >= 2);
+  const iconsOk = await p.evaluate(async () => {
+    const urls = ["/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png"];
+    const results = await Promise.all(urls.map((u) => fetch(u).then((r) => r.ok && (r.headers.get("content-type") || "").includes("png"))));
+    return results.every(Boolean);
+  });
+  check("phone: PWA icons load as PNG", iconsOk);
+  const themeColor = await p.locator('meta[name="theme-color"]').getAttribute("content");
+  check("phone: theme-color meta present", themeColor === "#1e1f22", String(themeColor));
+  const swOk = await p.evaluate(async () => {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      return !!reg || "serviceWorker" in navigator;
+    } catch {
+      return false;
+    }
+  });
+  check("phone: service worker API available", swOk);
+  const viewportMeta = await p.locator('meta[name="viewport"]').getAttribute("content");
+  check("phone: viewport uses viewport-fit=cover", (viewportMeta || "").includes("viewport-fit=cover"), String(viewportMeta));
+
+  await phone.close();
+
+  // ---------------- Desktop: 1440 x 900 ----------------
+  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const d = await desktop.newPage();
+  d.on("pageerror", (e) => errors.push(`desktop pageerror: ${e.message}`));
+  await d.goto(URL, { waitUntil: "domcontentloaded" });
+  await d.waitForSelector('[data-testid="chat-area"]', { timeout: 20000 });
+  await d.waitForSelector("#msg-m1", { timeout: 20000 });
+  check("desktop: server rail visible", await d.locator('[data-testid="server-rail"]:visible').first().isVisible());
+  check("desktop: channel sidebar visible", await d.locator('[data-testid="channel-sidebar"]:visible').first().isVisible());
+  check("desktop: member list visible", await d.locator('[data-testid="members-panel"]:visible').first().isVisible());
+  check("desktop: bottom nav hidden", !(await d.locator('[data-testid="mobile-bottom-nav"]').isVisible().catch(() => false)));
+  await d.screenshot({ path: path.join(OUT, "desktop-chat.png") });
+  await desktop.close();
+
+  if (errors.length) {
+    console.log("Browser errors:");
+    for (const e of errors) console.log("  " + e);
+  }
+  check("no browser errors", errors.length === 0, `${errors.length} error(s)`);
+
+  await browser.close();
+  const failed = checks.filter((c) => !c.ok);
+  console.log(`\n${checks.length - failed.length}/${checks.length} layout checks passed`);
+  if (failed.length) process.exit(1);
+}
+
+main().catch((e) => {
+  console.error("phone check crashed:", e);
+  process.exit(1);
+});

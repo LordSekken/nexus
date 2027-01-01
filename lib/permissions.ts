@@ -98,7 +98,7 @@ export function resolveOverwriteLevel(
     if (rid === guildId) continue;
     const o = find("role", rid);
     if (o && o.allow.includes(perm)) roleAllowed = true;
-    if (o && o.deny.includes(perm) && state !== "allow") state = "deny";
+    if (o && o.deny.includes(perm) && (state as string) !== "allow") state = "deny";
   }
   if (roleAllowed) state = "allow";
   const memberOw = find("member", memberId);

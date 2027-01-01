@@ -1,103 +1,136 @@
 "use client";
 
+import { useApp } from "./AppContext";
+import type { MenuItem } from "./ContextMenu";
+import Avatar, { presenceOf, presenceLabel } from "./Avatar";
 import type { Member } from "@/lib/types";
-import { initials, textOn } from "@/lib/avatar";
 
 type Props = {
-  members: Member[];
-  meId: string;
-  onStartDm: (memberId: string) => void;
+  guildId: string | null;
+  channelId?: string;
 };
 
-function MemberRow({
-  member,
-  isMe,
-  onStartDm,
-}: {
-  member: Member;
-  isMe: boolean;
-  onStartDm: (memberId: string) => void;
-}) {
-  const content = (
-    <>
-      <div className="relative">
-        <div
-          className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold"
-          style={{ backgroundColor: member.color, color: textOn(member.color) }}
-          aria-hidden
-        >
-          {initials(member.name)}
-        </div>
-        {member.online && (
-          <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full dot-online ring-2 ring-[var(--c-side)]" />
-        )}
-      </div>
-      <div className="min-w-0 text-left">
-        <p
-          className={`flex items-center gap-1.5 truncate text-sm ${
-            member.online ? "text-primary" : "text-muted"
-          }`}
-        >
-          {member.name}
-          {isMe && <span className="text-xs text-muted">(you)</span>}
-          {member.bot && (
-            <span className="rounded surface-panel px-1 text-[10px] font-semibold leading-4 text-muted">
-              BOT
-            </span>
-          )}
-        </p>
-        {!member.bot && member.role && (
-          <p className="text-[10px] uppercase tracking-wide text-muted">{member.role}</p>
-        )}
-      </div>
-    </>
-  );
+export default function MembersPanel({ guildId, channelId }: Props) {
+  const { boot, openProfile, openMenu, canGuild, selectChannel, toast, refresh } = useApp();
+  const isGuild = !!guildId;
+  const members = isGuild
+    ? boot.members.filter((m) => boot.roles.some((r) => r.guildId === guildId && r.memberIds.includes(m.id)))
+    : boot.members;
 
-  if (isMe) {
-    return (
-      <div className="flex items-center gap-2 rounded-md px-2 py-1.5 hover-row">
-        {content}
-      </div>
-    );
+  const roles = isGuild ? boot.roles.filter((r) => r.guildId === guildId) : [];
+
+  const roleFor = (m: Member) =>
+    roles
+      .filter((r) => r.memberIds.includes(m.id) && r.id !== guildId)
+      .sort((a, b) => b.position - a.position)[0] ?? null;
+
+  const hoisted = roles.filter((r) => r.hoist && r.id !== guildId).sort((a, b) => b.position - a.position);
+
+  const groups: Array<{ label: string; color?: string; members: Member[] }> = [];
+  if (isGuild) {
+    for (const r of hoisted) {
+      const list = members.filter((m) => r.memberIds.includes(m.id) && roleFor(m)?.id === r.id);
+      if (list.length) groups.push({ label: r.name, color: r.color, members: list });
+    }
+    const rest = members.filter((m) => !groups.some((g) => g.members.includes(m)));
+    if (rest.length) groups.push({ label: "Members", members: rest });
+  } else {
+    groups.push({ label: "Members", members });
   }
 
-  return (
-    <button
-      type="button"
-      onClick={() => onStartDm(member.id)}
-      title={`Message ${member.name}`}
-      aria-label={`Message ${member.name}`}
-      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 ring-accent hover-row"
-    >
-      {content}
-    </button>
-  );
-}
+  const memberMenu = (m: Member, x: number, y: number) => {
+    if (!guildId) return;
+    const items: MenuItem[] = [];
+    items.push({ label: "Message", onClick: () => void startDm(m.id) });
+    if (canGuild(guildId, "KICK_MEMBERS") && m.id !== boot.me) {
+      items.push({
+        label: "Kick",
+        danger: true,
+        onClick: async () => {
+          const res = await fetch(`/api/guilds/${guildId}/members/${m.id}`, {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason: "Kicked by moderator" }),
+          });
+          toast(res.ok ? `Kicked ${m.name}` : "Could not kick that member");
+          await refresh();
+        },
+      });
+    }
+    if (canGuild(guildId, "BAN_MEMBERS") && m.id !== boot.me) {
+      items.push({
+        label: "Ban",
+        danger: true,
+        onClick: async () => {
+          const res = await fetch(`/api/guilds/${guildId}/bans`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ memberId: m.id, reason: "Banned by moderator" }),
+          });
+          toast(res.ok ? `Banned ${m.name}` : "Could not ban that member");
+          await refresh();
+        },
+      });
+    }
+    if (items.length > 1) openMenu({ x, y, items });
+  };
 
-export default function MembersPanel({ members, meId, onStartDm }: Props) {
-  const online = members.filter((m) => m.online);
-  const offline = members.filter((m) => !m.online);
+  const startDm = async (memberId: string) => {
+    const res = await fetch("/api/dm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ memberId }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { channel: { id: string } };
+    await refresh();
+    selectChannel(data.channel.id);
+  };
 
   return (
-    <div className="h-full space-y-4 overflow-y-auto p-3 scroll-thin">
-      <div>
-        <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted">
-          Online — {online.length}
-        </p>
-        {online.map((m) => (
-          <MemberRow key={m.id} member={m} isMe={m.id === meId} onStartDm={onStartDm} />
-        ))}
-      </div>
-      {offline.length > 0 && (
-        <div>
-          <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted">
-            Offline — {offline.length}
+    <div className="h-full space-y-4 overflow-y-auto p-2 scroll-thin" data-testid="members-panel">
+      {groups.map((g) => (
+        <div key={g.label}>
+          <p className="px-2 pb-1 text-[12px] font-semibold uppercase tracking-wide text-muted">
+            {g.label} — {g.members.length}
           </p>
-          {offline.map((m) => (
-            <MemberRow key={m.id} member={m} isMe={m.id === meId} onStartDm={onStartDm} />
-          ))}
+          {g.members.map((m) => {
+            const p = presenceOf(m);
+            const role = roleFor(m);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => openProfile(m.id, guildId)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  memberMenu(m, e.clientX, e.clientY);
+                }}
+                title={`${m.name} · ${presenceLabel(p)}`}
+                className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left ring-accent hover-row ${
+                  p === "offline" ? "opacity-50" : ""
+                }`}
+              >
+                <Avatar name={m.name} color={m.color} size={32} presence={p} bot={m.bot} showPresence ringColor="var(--c-side)" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-[15px] font-medium" style={{ color: role?.color || "var(--c-text)" }}>
+                      {m.name}
+                    </span>
+                    {m.id === boot.me && <span className="text-[11px] text-muted">(you)</span>}
+                    {m.bot && (
+                      <span className="rounded bg-accent px-1 text-[10px] font-semibold leading-4 text-white">BOT</span>
+                    )}
+                  </span>
+                  {(m.status || (m.bot && m.role)) && (
+                    <span className="block truncate text-[12px] text-muted">{m.status || m.role}</span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      ))}
     </div>
   );
 }

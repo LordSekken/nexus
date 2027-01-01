@@ -1,0 +1,1971 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, X } from "@/components/icons";
+import { useApp, type SettingsScreen } from "./AppContext";
+import PermissionMatrix from "./settings/PermissionMatrix";
+import { PERMISSIONS, PERM_GROUPS } from "@/lib/permissions";
+import { shortTime } from "@/lib/client";
+import type { AuditEntry, Ban, Invite, Presence } from "@/lib/types";
+
+type Props = {
+  stack: SettingsScreen[];
+  setStack: (s: SettingsScreen[]) => void;
+  onClose: () => void;
+};
+
+const USER_SECTIONS: Array<[string, string]> = [
+  ["account", "My Account"],
+  ["appearance", "Appearance"],
+  ["notifications", "Notifications"],
+  ["voice", "Voice & Video"],
+  ["privacy", "Privacy & Safety"],
+  ["devices", "Devices"],
+  ["language", "Language"],
+  ["advanced", "Advanced"],
+  ["developer", "Developer"],
+];
+const GUILD_SECTIONS: Array<[string, string]> = [
+  ["overview", "Overview"],
+  ["roles", "Roles"],
+  ["emoji", "Emoji"],
+  ["stickers", "Stickers"],
+  ["invites", "Invites"],
+  ["moderation", "Moderation"],
+  ["audit-log", "Audit Log"],
+  ["integrations", "Integrations"],
+  ["members", "Members"],
+  ["bans", "Bans"],
+  ["profile", "Server Profile"],
+  ["delete", "Delete Server"],
+];
+const CHANNEL_SECTIONS: Array<[string, string]> = [
+  ["overview", "Overview"],
+  ["permissions", "Permissions"],
+  ["invites", "Invites"],
+  ["webhooks", "Webhooks"],
+  ["delete", "Delete Channel"],
+];
+const CATEGORY_SECTIONS: Array<[string, string]> = [
+  ["overview", "Overview"],
+  ["permissions", "Permissions"],
+  ["delete", "Delete Category"],
+];
+
+const labelOf = (list: Array<[string, string]>, id: string) => list.find(([k]) => k === id)?.[1] ?? id;
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-3 border-b border-[var(--c-divider)] py-3 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-primary">{label}</p>
+        {hint && <p className="text-xs text-muted">{hint}</p>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${checked ? "bg-[var(--c-online)]" : "bg-[var(--c-divider)]"}`}
+      >
+        <span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${checked ? "left-5" : "left-1"}`} />
+      </button>
+    </div>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="mb-4 block">
+      <span className="block text-xs font-semibold uppercase tracking-wide text-muted">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
+    </label>
+  );
+}
+
+const inputCls = "mt-1 w-full rounded bg-input px-3 py-2 text-sm text-primary outline-none ring-accent border border-transparent focus:border-[var(--c-accent)]";
+const btnCls = "rounded bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-40 ring-accent";
+const btnAlt = "rounded bg-input px-3 py-2 text-sm text-primary ring-accent";
+const btnDanger = "rounded bg-danger px-3 py-2 text-sm font-medium text-white ring-accent disabled:opacity-40";
+
+function Card({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <section className="mb-5 rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] p-4">
+      {title && <h3 className="mb-3 text-sm font-semibold text-header">{title}</h3>}
+      {children}
+    </section>
+  );
+}
+
+function PageTitle({ title, desc }: { title: string; desc?: string }) {
+  return (
+    <div className="mb-4">
+      <h2 className="text-xl font-semibold text-header">{title}</h2>
+      {desc && <p className="mt-1 text-sm text-muted">{desc}</p>}
+    </div>
+  );
+}
+
+export default function SettingsRoot({ stack, setStack, onClose }: Props) {
+  const { boot, openSettings } = useApp();
+  const current = stack[stack.length - 1];
+  const root = stack[0];
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const check = () => setIsMobile(window.innerWidth < 768);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+
+  const push = (s: SettingsScreen) => setStack([...stack, s]);
+  const replace = (s: SettingsScreen) => setStack([...stack.slice(0, -1), s]);
+  const back = () => (stack.length > 1 ? setStack(stack.slice(0, -1)) : onClose());
+
+  const guildName = (id: string) => boot.guilds.find((g) => g.id === id)?.name ?? "Server";
+  const channelName = (id: string) => boot.channels.find((c) => c.id === id)?.name ?? "channel";
+  const roleName = (id: string) => boot.roles.find((r) => r.id === id)?.name ?? "role";
+  const catName = (id: string) => boot.categories.find((c) => c.id === id)?.name ?? "category";
+
+  const nav =
+    root.kind === "user"
+      ? USER_SECTIONS
+      : root.kind === "guild"
+        ? GUILD_SECTIONS
+        : root.kind === "channel"
+          ? CHANNEL_SECTIONS
+          : CATEGORY_SECTIONS;
+  const navTitle =
+    root.kind === "user"
+      ? "User Settings"
+      : root.kind === "guild"
+        ? `${guildName(root.guildId)} — Server Settings`
+        : root.kind === "channel"
+          ? `#${channelName(root.channelId)} — Channel Settings`
+          : root.kind === "category"
+            ? `${catName(root.categoryId)} — Category Settings`
+            : "Settings";
+
+  const navClick = (id: string) => {
+    const next = { ...root, section: id } as SettingsScreen;
+    if (isMobile) setStack([root, next]);
+    else setStack([next]);
+  };
+
+  // Breadcrumbs
+  const crumbs: Array<{ label: string; index: number }> = [{ label: "Settings", index: 0 }];
+  stack.forEach((s, i) => {
+    if (s.kind === "user") {
+      if (i === 0) crumbs.push({ label: "User Settings", index: i });
+      crumbs.push({ label: labelOf(USER_SECTIONS, s.section), index: i });
+    } else if (s.kind === "guild") {
+      crumbs.push({ label: guildName(s.guildId), index: i });
+      crumbs.push({ label: labelOf(GUILD_SECTIONS, s.section), index: i });
+    } else if (s.kind === "role") {
+      crumbs.push({ label: "Roles", index: i });
+      crumbs.push({ label: `@${roleName(s.roleId)}`, index: i });
+      if (s.sub) crumbs.push({ label: s.sub === "display" ? "Colour & Display" : s.sub === "permissions" ? "Permissions" : "Members", index: i });
+    } else if (s.kind === "channel") {
+      crumbs.push({ label: `#${channelName(s.channelId)}`, index: i });
+      crumbs.push({ label: labelOf(CHANNEL_SECTIONS, s.section), index: i });
+    } else if (s.kind === "category") {
+      crumbs.push({ label: catName(s.categoryId), index: i });
+      crumbs.push({ label: labelOf(CATEGORY_SECTIONS, s.section), index: i });
+    }
+  });
+
+  const deduped: Array<{ label: string; index: number }> = [];
+  for (const c of crumbs) {
+    if (deduped.length && deduped[deduped.length - 1].label === c.label) deduped[deduped.length - 1] = c;
+    else deduped.push(c);
+  }
+  crumbs.splice(0, crumbs.length, ...deduped);
+  const showNav = !isMobile || stack.length === 1;
+  const showContent = !isMobile || stack.length > 1;
+
+  return (
+    <div className="fixed inset-0 z-[60] flex surface-chat text-primary" role="dialog" aria-modal="true" aria-label="Settings" data-testid="settings-overlay">
+      {showNav && (
+        <aside className="flex w-full flex-col surface-side pt-safe scroll-thin md:w-64 md:shrink-0 md:overflow-y-auto md:border-r md:border-[var(--c-divider)]">
+          <div className="flex items-center justify-between px-4 pb-2 pt-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">{navTitle}</p>
+            <button type="button" onClick={onClose} aria-label="Close settings" className="rounded p-1 text-muted hover:text-primary md:hidden">
+              <X size={20} />
+            </button>
+          </div>
+          <nav className="flex-1 overflow-y-auto px-2 pb-6 scroll-thin">
+            {nav.map(([id, label]) => {
+              const active = current.kind === root.kind && "section" in current && current.section === id;
+              const danger = id === "delete";
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => navClick(id)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm ring-accent ${
+                    active ? "bg-selected text-header" : danger ? "text-danger hover:bg-hover" : "text-muted hover:bg-hover hover:text-primary"
+                  }`}
+                >
+                  <span>{label}</span>
+                  {isMobile && <ChevronRight size={14} />}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+      )}
+
+      {showContent && (
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-center gap-2 border-b border-[var(--c-divider)] px-3 py-2 pt-safe md:px-6">
+            <button type="button" onClick={back} aria-label="Back" className="rounded p-1.5 text-muted hover:text-primary hover:bg-hover ring-accent">
+              <ChevronLeft size={20} />
+            </button>
+            <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm" aria-label="Breadcrumb" data-testid="settings-breadcrumbs">
+              {crumbs.map((c, i) => (
+                <span key={`${c.label}-${i}`} className="flex items-center gap-1">
+                  {i > 0 && <ChevronRight size={12} className="text-muted" />}
+                  <button
+                    type="button"
+                    onClick={() => setStack(stack.slice(0, c.index + 1))}
+                    className={`max-w-[180px] truncate rounded px-1 py-0.5 hover:underline ring-accent ${i === crumbs.length - 1 ? "font-semibold text-header" : "text-muted"}`}
+                  >
+                    {c.label}
+                  </button>
+                </span>
+              ))}
+            </nav>
+            <button type="button" onClick={onClose} aria-label="Close settings" className="rounded p-1.5 text-muted hover:text-primary hover:bg-hover">
+              <X size={20} />
+            </button>
+          </div>
+          <div className="settings-screen flex-1 overflow-y-auto p-4 pb-16 scroll-thin md:p-8" key={JSON.stringify(current)}>
+            <div className="mx-auto max-w-3xl">
+              {renderScreen(current, push, replace, onClose, openSettings)}
+            </div>
+          </div>
+        </main>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Screen router                                                       */
+/* ------------------------------------------------------------------ */
+
+function renderScreen(
+  screen: SettingsScreen,
+  push: (s: SettingsScreen) => void,
+  replace: (s: SettingsScreen) => void,
+  onClose: () => void,
+  openSettings: (s: SettingsScreen) => void,
+) {
+  if (screen.kind === "user") return <UserScreen section={screen.section} />;
+  if (screen.kind === "guild") return <GuildScreen screen={screen} push={push} onClose={onClose} />;
+  if (screen.kind === "role") return <RoleScreen screen={screen} push={push} replace={replace} />;
+  if (screen.kind === "channel") return <ChannelScreen screen={screen} onClose={onClose} openSettings={openSettings} />;
+  return <CategoryScreen screen={screen} onClose={onClose} openSettings={openSettings} />;
+}
+
+/* ------------------------------------------------------------------ */
+/* User settings                                                       */
+/* ------------------------------------------------------------------ */
+
+const LANGS: Array<[string, string]> = [
+  ["en-US", "English (US)"],
+  ["en-GB", "English (UK)"],
+  ["es-ES", "Español"],
+  ["fr", "Français"],
+  ["de", "Deutsch"],
+  ["ja", "日本語"],
+];
+
+function UserScreen({ section }: { section: string }) {
+  const { boot, saveSettings, toast, refresh } = useApp();
+  const s = boot.settings;
+  const me = boot.members.find((m) => m.id === boot.me);
+  const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
+
+  if (section === "account") {
+    return (
+      <div data-testid="settings-user-account">
+        <PageTitle title="My Account" desc="Profile, password, two-factor login and current status." />
+        <Card title="Profile">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full text-xl font-bold" style={{ background: me?.color, color: "#fff" }}>
+              {me?.name.slice(0, 2).toUpperCase()}
+            </span>
+            <div>
+              <p className="text-lg font-semibold text-header">{me?.name}</p>
+              <p className="text-sm text-muted">{s.email}</p>
+            </div>
+            <button type="button" className={`${btnAlt} ml-auto`} onClick={() => toast("Avatar upload is not built yet")}>
+              Change Avatar
+            </button>
+          </div>
+          <Field label="Login email">
+            <input value={s.email} readOnly className={inputCls} />
+          </Field>
+          <Field label="Status">
+            <select
+              value={s.status}
+              onChange={async (e) => {
+                await saveSettings({ status: e.target.value as Presence });
+                toast("Status updated");
+              }}
+              className={inputCls}
+            >
+              <option value="online">Online</option>
+              <option value="idle">Idle</option>
+              <option value="dnd">Do Not Disturb</option>
+              <option value="offline">Invisible</option>
+            </select>
+          </Field>
+          <Field label="Custom status">
+            <div className="flex gap-2">
+              <input
+                defaultValue={s.customStatus}
+                placeholder="What are you doing?"
+                onBlur={async (e) => {
+                  await saveSettings({ customStatus: e.target.value });
+                  await fetch("/api/presence", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ presence: s.status, customStatus: e.target.value }),
+                  });
+                  await refresh();
+                }}
+                className={inputCls}
+              />
+            </div>
+          </Field>
+        </Card>
+        <Card title="Password">
+          <Field label="Current password">
+            <input type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="New password">
+            <input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Confirm new password">
+            <input type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} className={inputCls} />
+          </Field>
+          <button
+            type="button"
+            className={btnCls}
+            onClick={() => {
+              if (!pw.current || pw.next.length < 8 || pw.next !== pw.confirm) {
+                toast("Enter your current password and a matching new password (8+ characters).");
+                return;
+              }
+              setPw({ current: "", next: "", confirm: "" });
+              toast("Password form checked. Nexus demo has no password store yet.");
+            }}
+          >
+            Update Password
+          </button>
+        </Card>
+        <Card title="Two-Factor Authentication (2FA)">
+          <Toggle
+            label="Enable 2FA"
+            hint={`Method: ${s.twoFactor.method.toUpperCase()}`}
+            checked={s.twoFactor.enabled}
+            onChange={async (v) => {
+              await saveSettings({ twoFactor: { enabled: v, method: v ? (s.twoFactor.method === "none" ? "totp" : s.twoFactor.method) : "none" } });
+              toast(v ? "2FA turned on in settings" : "2FA turned off");
+            }}
+          />
+          <Field label="2FA method">
+            <select
+              value={s.twoFactor.method}
+              onChange={(e) => void saveSettings({ twoFactor: { ...s.twoFactor, method: e.target.value as "totp" | "sms" | "none" } })}
+              className={inputCls}
+            >
+              <option value="none">None</option>
+              <option value="totp">Authenticator app (TOTP)</option>
+              <option value="sms">SMS code</option>
+            </select>
+          </Field>
+          <p className="text-xs text-muted">Login codes are not enforced by the server yet. The setting is saved for the next pass.</p>
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "appearance") {
+    const themes: Array<[string, string, string]> = [
+      ["dark", "Discord Dark", "#313338"],
+      ["midnight", "Midnight", "#1e2027"],
+      ["nebula", "Nebula", "#241b44"],
+      ["day", "Day", "#ffffff"],
+    ];
+    return (
+      <div>
+        <PageTitle title="Appearance" desc="Theme, font size and message spacing." />
+        <Card title="Theme">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {themes.map(([id, label, bg]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={async () => {
+                  document.documentElement.dataset.theme = id;
+                  localStorage.setItem("nexus-theme", id);
+                  await saveSettings({ theme: id as typeof s.theme });
+                }}
+                aria-pressed={s.theme === id}
+                className={`rounded-lg border-2 p-2 text-left ring-accent ${s.theme === id ? "border-[var(--c-accent)]" : "border-transparent"}`}
+              >
+                <span className="block h-14 w-full rounded" style={{ background: bg }} />
+                <span className="mt-1 block text-xs font-medium text-primary">{label}</span>
+              </button>
+            ))}
+          </div>
+        </Card>
+        <Card title="Text and spacing">
+          <Field label={`Font scale (${s.fontScale}%)`}>
+            <input
+              type="range"
+              min={80}
+              max={130}
+              step={5}
+              value={s.fontScale}
+              onChange={(e) => void saveSettings({ fontScale: Number(e.target.value) })}
+              className="mt-2 w-full"
+            />
+          </Field>
+          <div className="flex gap-2">
+            {(["cozy", "compact"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => void saveSettings({ messageDisplay: m })}
+                aria-pressed={s.messageDisplay === m}
+                className={`${s.messageDisplay === m ? btnCls : btnAlt} capitalize`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "notifications") {
+    const n = s.notifications;
+    return (
+      <div>
+        <PageTitle title="Notifications" desc="Choose what pings you and how." />
+        <Card title="Message notifications">
+          <Toggle label="Desktop notifications" checked={n.desktop} onChange={(v) => void saveSettings({ notifications: { ...n, desktop: v } })} />
+          <Toggle label="Only @mentions" hint="Mute everything except direct mentions and replies." checked={n.mentionsOnly} onChange={(v) => void saveSettings({ notifications: { ...n, mentionsOnly: v } })} />
+          <Toggle label="Message sounds" checked={n.messageSounds} onChange={(v) => void saveSettings({ notifications: { ...n, messageSounds: v } })} />
+          <Toggle label="Direct message sounds" checked={n.dmSounds} onChange={(v) => void saveSettings({ notifications: { ...n, dmSounds: v } })} />
+          <Toggle label="Unread badge" checked={n.unreadBadge} onChange={(v) => void saveSettings({ notifications: { ...n, unreadBadge: v } })} />
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "voice") {
+    const v = s.voice;
+    return (
+      <div>
+        <PageTitle title="Voice & Video" desc="Devices and audio levels used when voice is added." />
+        <Card>
+          <Field label="Input device">
+            <select value={v.inputDevice} onChange={(e) => void saveSettings({ voice: { ...v, inputDevice: e.target.value } })} className={inputCls}>
+              <option>Default microphone</option>
+              <option>USB headset microphone</option>
+              <option>Yeti Nano</option>
+            </select>
+          </Field>
+          <Field label="Output device">
+            <select value={v.outputDevice} onChange={(e) => void saveSettings({ voice: { ...v, outputDevice: e.target.value } })} className={inputCls}>
+              <option>Default speakers</option>
+              <option>USB headset</option>
+              <option>HDMI monitor</option>
+            </select>
+          </Field>
+          <Field label={`Input volume (${v.inputVolume}%)`}>
+            <input type="range" min={0} max={100} value={v.inputVolume} onChange={(e) => void saveSettings({ voice: { ...v, inputVolume: Number(e.target.value) } })} className="mt-2 w-full" />
+          </Field>
+          <Field label={`Output volume (${v.outputVolume}%)`}>
+            <input type="range" min={0} max={100} value={v.outputVolume} onChange={(e) => void saveSettings({ voice: { ...v, outputVolume: Number(e.target.value) } })} className="mt-2 w-full" />
+          </Field>
+          <Toggle label="Noise suppression" checked={v.noiseSuppress} onChange={(x) => void saveSettings({ voice: { ...v, noiseSuppress: x } })} />
+          <Toggle label="Echo cancellation" checked={v.echoCancel} onChange={(x) => void saveSettings({ voice: { ...v, echoCancel: x } })} />
+          <Field label="Input mode">
+            <select value={v.inputMode} onChange={(e) => void saveSettings({ voice: { ...v, inputMode: e.target.value as "voice" | "push" } })} className={inputCls}>
+              <option value="voice">Voice activity</option>
+              <option value="push">Push to talk</option>
+            </select>
+          </Field>
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "privacy") {
+    const p = s.privacy;
+    return (
+      <div>
+        <PageTitle title="Privacy & Safety" desc="Who can reach you and what other people see." />
+        <Card>
+          <Field label="Direct messages from server members">
+            <select value={p.dmFromMembers} onChange={(e) => void saveSettings({ privacy: { ...p, dmFromMembers: e.target.value as typeof p.dmFromMembers } })} className={inputCls}>
+              <option value="all">Everyone</option>
+              <option value="friends">Friends only</option>
+              <option value="none">Nobody</option>
+            </select>
+          </Field>
+          <Toggle label="Read receipts" hint="Show others when you read their messages." checked={p.readReceipts} onChange={(v) => void saveSettings({ privacy: { ...p, readReceipts: v } })} />
+          <Toggle label="Typing indicator" hint="Show others when you are typing." checked={p.typingIndicator} onChange={(v) => void saveSettings({ privacy: { ...p, typingIndicator: v } })} />
+          <Toggle label="Friend requests" hint="Allow other members to send you friend requests." checked={p.friendRequests} onChange={(v) => void saveSettings({ privacy: { ...p, friendRequests: v } })} />
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "devices") {
+    return (
+      <div>
+        <PageTitle title="Devices" desc="Where your account is signed in." />
+        <Card>
+          {s.devices.map((d) => (
+            <div key={d.id} className="flex items-center gap-3 border-b border-[var(--c-divider)] py-3 last:border-b-0">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-primary">
+                  {d.name} {d.current && <span className="ml-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold">THIS DEVICE</span>}
+                </p>
+                <p className="text-xs text-muted">Last active {shortTime(d.lastActive)}</p>
+              </div>
+              {!d.current && <button type="button" className={btnAlt} onClick={() => toast("Device sign-out is not enforced yet")}>Sign Out</button>}
+            </div>
+          ))}
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "language") {
+    return (
+      <div>
+        <PageTitle title="Language" desc="The language Nexus uses for labels and dates." />
+        <Card>
+          <Field label="Language">
+            <select value={s.language} onChange={(e) => void saveSettings({ language: e.target.value })} className={inputCls}>
+              {LANGS.map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <p className="text-xs text-muted">Saved for the next pass; most text is still English only.</p>
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "advanced") {
+    return (
+      <div>
+        <PageTitle title="Advanced" desc="Extra options for how messages show." />
+        <Card>
+          <Toggle label="Auto gain control" hint="Normalise loud audio in voice." checked={s.advancedAutoGain} onChange={(v) => void saveSettings({ advancedAutoGain: v })} />
+          <Toggle label="Show spoilers on click" hint="Spoiler text stays hidden until clicked." checked={s.showSpoilers} onChange={(v) => void saveSettings({ showSpoilers: v })} />
+        </Card>
+      </div>
+    );
+  }
+
+  if (section === "developer") {
+    return (
+      <div>
+        <PageTitle title="Developer" desc="Tools for building bots and debugging the API." />
+        <Card>
+          <Toggle label="Developer Mode" hint="Show message and channel IDs in copy actions." checked={s.developerMode} onChange={(v) => void saveSettings({ developerMode: v })} />
+          <button
+            type="button"
+            className={`${btnAlt} mt-3`}
+            onClick={() => {
+              void navigator.clipboard?.writeText(JSON.stringify(boot, null, 2)).catch(() => {});
+              toast("Bootstrap JSON copied to clipboard");
+            }}
+          >
+            Copy App State JSON
+          </button>
+        </Card>
+        <Card title="API endpoints">
+          <ul className="space-y-1 text-xs text-muted">
+            <li><code className="text-accent">GET /api/bootstrap</code> — all data for the signed-in user</li>
+            <li><code className="text-accent">POST /api/messages</code> — send a message (bot bearer token works too)</li>
+            <li><code className="text-accent">GET /api/bot/me</code> — bot handshake, needs <code>Authorization: Bearer &lt;token&gt;</code></li>
+            <li><code className="text-accent">GET /api/search?q=&amp;from=&amp;in=&amp;has=</code> — filtered search</li>
+            <li><code className="text-accent">PUT /api/channels/&lt;id&gt;/permissions</code> — allow / deny / inherit overwrites</li>
+            <li><code className="text-accent">POST /api/webhooks/&lt;id&gt;/&lt;token&gt;</code> — run a webhook</li>
+            <li>Bot setup is in <code>docs/bot-workflow.md</code>.</li>
+          </ul>
+        </Card>
+      </div>
+    );
+  }
+
+  return <PageTitle title="My Account" />;
+}
+
+/* ------------------------------------------------------------------ */
+/* Guild settings                                                      */
+/* ------------------------------------------------------------------ */
+
+function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen, { kind: "guild" }>; push: (s: SettingsScreen) => void; onClose: () => void }) {
+  const ctx = useApp();
+  const { boot, refresh, toast, selectGuild, selectChannel } = ctx;
+  const guildId = screen.guildId;
+  const guild = boot.guilds.find((g) => g.id === guildId);
+  const canManage = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_GUILD");
+  const canChannels = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_CHANNELS");
+  const canRoles = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_ROLES");
+  const canEmoji = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_EMOJIS");
+  const canWebhooks = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_WEBHOOKS");
+  const canBan = (boot.guildPermissions[guildId] ?? []).includes("BAN_MEMBERS");
+  const roles = boot.roles.filter((r) => r.guildId === guildId);
+  const channels = boot.channels.filter((c) => c.guildId === guildId);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [bans, setBans] = useState<Ban[] | null>(null);
+  const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [form, setForm] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setAudit(null);
+    setBans(null);
+    setInvites(null);
+    if (screen.section === "audit-log") {
+      fetch(`/api/guilds/${guildId}/audit-log`)
+        .then((r) => r.json())
+        .then((d: { entries?: AuditEntry[]; error?: string }) => {
+          if (d.entries) setAudit(d.entries);
+          else {
+            toast(d.error ?? "Cannot read audit log");
+            setAudit([]);
+          }
+        })
+        .catch(() => setAudit([]));
+    }
+    if (screen.section === "bans") {
+      fetch(`/api/guilds/${guildId}/bans`)
+        .then((r) => r.json())
+        .then((d: { bans?: Ban[]; error?: string }) => {
+          if (d.bans) setBans(d.bans);
+          else {
+            toast(d.error ?? "Cannot read bans");
+            setBans([]);
+          }
+        })
+        .catch(() => setBans([]));
+    }
+    if (screen.section === "invites") {
+      fetch(`/api/guilds/${guildId}/invites`)
+        .then((r) => r.json())
+        .then((d: { invites?: Invite[] }) => setInvites(d.invites ?? []))
+        .catch(() => setInvites([]));
+    }
+  }, [guildId, screen.section, toast]);
+
+  if (!guild) return <PageTitle title="Server not found" />;
+
+  if (screen.section === "overview") {
+    return (
+      <div>
+        <PageTitle title="Server Overview" desc={guild.name} />
+        <Card title="Server identity">
+          <Field label="Server name" hint={canManage ? undefined : "You need Manage Server to edit this."}>
+            <input value={form.name ?? guild.name} disabled={!canManage} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Icon (1-2 letters)">
+            <input value={form.icon ?? guild.icon ?? ""} disabled={!canManage} maxLength={2} onChange={(e) => setForm({ ...form, icon: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Description">
+            <textarea value={form.description ?? guild.description} disabled={!canManage} rows={2} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Icon colour">
+            <input type="color" value={form.color ?? guild.color} disabled={!canManage} onChange={(e) => setForm({ ...form, color: e.target.value })} className="mt-1 h-9 w-24 rounded bg-input" />
+          </Field>
+          {canManage && (
+            <button
+              type="button"
+              className={btnCls}
+              onClick={async () => {
+                const res = await fetch(`/api/guilds/${guildId}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    name: form.name ?? guild.name,
+                    icon: form.icon ?? guild.icon ?? "",
+                    description: form.description ?? guild.description,
+                    color: form.color ?? guild.color,
+                  }),
+                });
+                const data = (await res.json().catch(() => ({}))) as { error?: string };
+                if (res.ok) {
+                  toast("Server updated");
+                  setForm({});
+                  await refresh();
+                } else toast(data.error ?? "Could not save");
+              }}
+            >
+              Save Changes
+            </button>
+          )}
+        </Card>
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            ["Members", boot.roles.filter((r) => r.guildId === guildId).flatMap((r) => r.memberIds).filter((v, i, a) => a.indexOf(v) === i).length],
+            ["Channels", channels.length],
+            ["Roles", roles.length],
+          ].map(([label, value]) => (
+            <Card key={label}>
+              <p className="text-2xl font-bold text-header">{value}</p>
+              <p className="text-xs text-muted">{label}</p>
+            </Card>
+          ))}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "roles" })}>
+            Roles & Permissions
+          </button>
+          <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "members" })}>
+            Members
+          </button>
+          <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "invites" })}>
+            Invites
+          </button>
+          <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "audit-log" })}>
+            Audit Log
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen.section === "roles") {
+    return (
+      <div>
+        <PageTitle title="Roles" desc="Pick a role to edit its permissions, colour and members." />
+        <Card>
+          {roles
+            .sort((a, b) => b.position - a.position)
+            .map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => push({ kind: "role", guildId, roleId: r.id })}
+                className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left hover-row ring-accent"
+              >
+                <span className="h-3 w-3 rounded-full" style={{ background: r.color }} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-primary">
+                    {r.name} {r.id === guildId && <span className="text-xs font-normal text-muted">(default)</span>}
+                  </span>
+                  <span className="block text-xs text-muted">
+                    {r.permissions.includes("ADMINISTRATOR") ? "Administrator" : `${r.permissions.length} permissions`} · {r.memberIds.length} members
+                  </span>
+                </span>
+                <ChevronRight size={16} className="text-muted" />
+              </button>
+            ))}
+        </Card>
+        {canRoles ? (
+          <Card title="Create a role">
+            <div className="flex gap-2">
+              <input placeholder="Role name" value={form.newRole ?? ""} onChange={(e) => setForm({ ...form, newRole: e.target.value })} className={inputCls} />
+              <button
+                type="button"
+                className={btnCls}
+                disabled={!form.newRole?.trim()}
+                onClick={async () => {
+                  const res = await fetch(`/api/guilds/${guildId}/roles`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name: form.newRole.trim(), color: "#99aab5", permissions: ["SEND_MESSAGES"] }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { role?: { id: string }; error?: string };
+                  if (res.ok && data.role) {
+                    setForm({});
+                    await refresh();
+                    push({ kind: "role", guildId, roleId: data.role.id });
+                  } else toast(data.error ?? "Could not create role");
+                }}
+              >
+                Create Role
+              </button>
+            </div>
+          </Card>
+        ) : (
+          <p className="text-sm text-muted">You need Manage Roles to add or edit roles.</p>
+        )}
+      </div>
+    );
+  }
+
+  if (screen.section === "emoji" || screen.section === "stickers") {
+    const isEmoji = screen.section === "emoji";
+    return (
+      <div>
+        <PageTitle title={isEmoji ? "Emoji" : "Stickers"} desc={isEmoji ? "Custom emoji for this server. Use them as :name: in messages." : "Big emoji stickers for this server."} />
+        <Card title={isEmoji ? "Server emoji" : "Server stickers"}>
+          {(isEmoji ? boot.emojis.filter((e) => e.guildId === guildId) : boot.stickers.filter((e) => e.guildId === guildId)).length === 0 && (
+            <p className="text-sm text-muted">Nothing added yet.</p>
+          )}
+          {isEmoji
+            ? boot.emojis
+                .filter((e) => e.guildId === guildId)
+                .map((e) => (
+                  <div key={e.id} className="flex items-center gap-3 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+                    <span className="text-2xl">{e.emoji}</span>
+                    <span className="flex-1 text-sm text-primary">:{e.name}:</span>
+                    {canEmoji && (
+                      <button
+                        type="button"
+                        className="text-xs text-danger"
+                        onClick={async () => {
+                          await fetch(`/api/guilds/${guildId}/emojis`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: e.id, kind: "emoji" }) });
+                          await refresh();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                ))
+            : boot.stickers
+                .filter((e) => e.guildId === guildId)
+                .map((st) => (
+                  <div key={st.id} className="flex items-center gap-3 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+                    <span className="text-2xl">{st.emoji}</span>
+                    <span className="flex-1">
+                      <span className="block text-sm text-primary">{st.name}</span>
+                      <span className="block text-xs text-muted">{st.description}</span>
+                    </span>
+                    {canEmoji && (
+                      <button
+                        type="button"
+                        className="text-xs text-danger"
+                        onClick={async () => {
+                          await fetch(`/api/guilds/${guildId}/emojis`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: st.id, kind: "sticker" }) });
+                          await refresh();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                ))}
+        </Card>
+        {canEmoji && (
+          <Card title={isEmoji ? "Add emoji" : "Add sticker"}>
+            <div className="flex flex-wrap gap-2">
+              <input placeholder="Name (e.g. hype)" value={form.emojiName ?? ""} onChange={(e) => setForm({ ...form, emojiName: e.target.value })} className={`${inputCls} flex-1`} />
+              <input placeholder="Emoji character" value={form.emojiChar ?? ""} onChange={(e) => setForm({ ...form, emojiChar: e.target.value })} className={`${inputCls} w-28`} />
+              {!isEmoji && <input placeholder="Description" value={form.emojiDesc ?? ""} onChange={(e) => setForm({ ...form, emojiDesc: e.target.value })} className={`${inputCls} flex-1`} />}
+              <button
+                type="button"
+                className={btnCls}
+                onClick={async () => {
+                  const res = await fetch(`/api/guilds/${guildId}/emojis`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ kind: isEmoji ? "emoji" : "sticker", name: form.emojiName, emoji: form.emojiChar, description: form.emojiDesc }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { error?: string };
+                  if (res.ok) {
+                    setForm({});
+                    toast(isEmoji ? "Emoji added" : "Sticker added");
+                    await refresh();
+                  } else toast(data.error ?? "Could not add");
+                }}
+              >
+                Add
+              </button>
+            </div>
+          </Card>
+        )}
+      </div>
+    );
+  }
+
+  if (screen.section === "invites") {
+    return (
+      <div>
+        <PageTitle title="Invites" desc="Codes people can use to join this server." />
+        {canManage && (
+          <Card title="Create invite">
+            <div className="grid gap-2 sm:grid-cols-4">
+              <select value={form.invCh ?? channels.find((c) => c.type === "text")?.id ?? ""} onChange={(e) => setForm({ ...form, invCh: e.target.value })} className={inputCls} aria-label="Invite channel">
+                {channels
+                  .filter((c) => c.type === "text" || c.type === "announcement")
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      #{c.name}
+                    </option>
+                  ))}
+              </select>
+              <input type="number" min={0} placeholder="Max uses (0=∞)" value={form.invMax ?? "0"} onChange={(e) => setForm({ ...form, invMax: e.target.value })} className={inputCls} aria-label="Max uses" />
+              <input type="number" min={0} placeholder="Hours (0=never)" value={form.invHours ?? "24"} onChange={(e) => setForm({ ...form, invHours: e.target.value })} className={inputCls} aria-label="Expires in hours" />
+              <button
+                type="button"
+                className={btnCls}
+                onClick={async () => {
+                  const res = await fetch(`/api/guilds/${guildId}/invites`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      channelId: form.invCh ?? channels.find((c) => c.type === "text")?.id,
+                      maxUses: Number(form.invMax ?? 0),
+                      expiresInHours: Number(form.invHours ?? 24),
+                    }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { invite?: Invite; error?: string };
+                  if (res.ok && data.invite) {
+                    toast(`Invite /${data.invite.code} created`);
+                    setForm({});
+                    const list = await fetch(`/api/guilds/${guildId}/invites`).then((r) => r.json());
+                    setInvites(list.invites ?? []);
+                    await refresh();
+                  } else toast(data.error ?? "Could not create invite");
+                }}
+              >
+                Generate
+              </button>
+            </div>
+          </Card>
+        )}
+        <Card title="Active invites">
+          {invites === null && <p className="text-sm text-muted">Loading…</p>}
+          {invites?.length === 0 && <p className="text-sm text-muted">No invites yet.</p>}
+          {invites?.map((inv) => (
+            <div key={inv.code} className="flex flex-wrap items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <code className="rounded bg-input px-1.5 py-0.5 text-sm text-accent">/{inv.code}</code>
+              <span className="text-xs text-muted">
+                #{boot.channels.find((c) => c.id === inv.channelId)?.name} · {inv.uses} uses{inv.maxUses ? ` / ${inv.maxUses}` : ""} · by {boot.members.find((m) => m.id === inv.inviterId)?.name}
+                {inv.expiresAt ? ` · expires ${shortTime(inv.expiresAt)}` : ""}
+              </span>
+              <span className="ml-auto flex gap-1">
+                <button
+                  type="button"
+                  className="rounded bg-input px-2 py-1 text-xs text-primary"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(inv.code).catch(() => {});
+                    toast("Invite code copied");
+                  }}
+                >
+                  Copy
+                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    className="rounded bg-input px-2 py-1 text-xs text-danger"
+                    onClick={async () => {
+                      await fetch(`/api/invites/${inv.code}?guildId=${guildId}`, { method: "DELETE" });
+                      const list = await fetch(`/api/guilds/${guildId}/invites`).then((r) => r.json());
+                      setInvites(list.invites ?? []);
+                      await refresh();
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
+              </span>
+            </div>
+          ))}
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "moderation") {
+    return (
+      <div>
+        <PageTitle title="Moderation" desc="Tools to keep the server clean." />
+        <Card title="Quick actions">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "members" })}>
+              Members — kick
+            </button>
+            <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "bans" })}>
+              Bans — unban
+            </button>
+            <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "audit-log" })}>
+              Audit Log
+            </button>
+            <button type="button" className={btnAlt} onClick={() => push({ kind: "guild", guildId, section: "roles" })}>
+              Roles & Permissions
+            </button>
+          </div>
+        </Card>
+        <Card title="Channel slowmode">
+          {channels
+            .filter((c) => c.type === "text" || c.type === "announcement")
+            .map((c) => (
+              <button key={c.id} type="button" className="flex w-full items-center gap-2 border-b border-[var(--c-divider)] py-2 text-left text-sm hover-row last:border-b-0" onClick={() => push({ kind: "channel", guildId, channelId: c.id, section: "overview" })}>
+                <span className="flex-1 text-primary">#{c.name}</span>
+                <span className="text-xs text-muted">{c.slowmodeSec ? `${c.slowmodeSec}s slowmode` : "No slowmode"}</span>
+                <ChevronRight size={14} className="text-muted" />
+              </button>
+            ))}
+        </Card>
+        <p className="text-xs text-muted">Auto-mod (blocked words, spam filters) and timeouts are listed as missing in docs/discord-feature-workflow.md.</p>
+      </div>
+    );
+  }
+
+  if (screen.section === "audit-log") {
+    return (
+      <div>
+        <PageTitle title="Audit Log" desc="Who did what in this server." />
+        <Card>
+          {audit === null && <p className="text-sm text-muted">Loading…</p>}
+          {audit?.length === 0 && <p className="text-sm text-muted">No entries (or you do not have View Audit Log).</p>}
+          {audit?.map((a) => (
+            <div key={a.id} className="border-b border-[var(--c-divider)] py-2.5 last:border-b-0">
+              <p className="text-sm text-primary">
+                <span className="font-semibold" style={{ color: boot.members.find((m) => m.id === a.actorId)?.color }}>
+                  {boot.members.find((m) => m.id === a.actorId)?.name ?? a.actorId}
+                </span>{" "}
+                <span className="text-muted">{a.action.toLowerCase().replace(/_/g, " ")}</span> <span className="font-medium">{a.target}</span>
+              </p>
+              {a.detail && <p className="text-xs text-muted">{a.detail}</p>}
+              <p className="text-[11px] text-muted">{new Date(a.ts).toLocaleString()}</p>
+            </div>
+          ))}
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "integrations") {
+    const webhooks = boot.webhooks.filter((w) => w.guildId === guildId);
+    const bots = boot.bots;
+    const cmds = boot.commands.filter((c) => c.guildId === null || c.guildId === guildId);
+    return (
+      <div>
+        <PageTitle title="Integrations" desc="Webhooks, bots and slash commands." />
+        <Card title="Webhooks">
+          {webhooks.length === 0 && <p className="text-sm text-muted">No webhooks yet.</p>}
+          {webhooks.map((w) => (
+            <div key={w.id} className="flex flex-wrap items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <span className="text-sm font-medium text-primary">{w.name}</span>
+              <span className="text-xs text-muted">#{boot.channels.find((c) => c.id === w.channelId)?.name}</span>
+              <code className="break-all rounded bg-input px-1.5 py-0.5 text-[11px] text-muted">
+                POST /api/webhooks/{w.id}/{w.token}
+              </code>
+              <button
+                type="button"
+                className="ml-auto rounded bg-input px-2 py-1 text-xs text-danger"
+                onClick={async () => {
+                  const res = await fetch(`/api/webhooks/${w.id}`, { method: "DELETE" });
+                  if (!res.ok) toast("You need Manage Webhooks");
+                  await refresh();
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          ))}
+          {canWebhooks && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <input placeholder="Webhook name" value={form.whName ?? ""} onChange={(e) => setForm({ ...form, whName: e.target.value })} className={`${inputCls} flex-1`} />
+              <select value={form.whCh ?? channels.find((c) => c.type === "text")?.id ?? ""} onChange={(e) => setForm({ ...form, whCh: e.target.value })} className={`${inputCls} w-40`} aria-label="Webhook channel">
+                {channels
+                  .filter((c) => c.type === "text")
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      #{c.name}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                className={btnCls}
+                onClick={async () => {
+                  const res = await fetch(`/api/guilds/${guildId}/webhooks`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ channelId: form.whCh ?? channels.find((c) => c.type === "text")?.id, name: form.whName }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { error?: string };
+                  if (res.ok) {
+                    setForm({});
+                    toast("Webhook created");
+                    await refresh();
+                  } else toast(data.error ?? "Could not create webhook");
+                }}
+              >
+                Add Webhook
+              </button>
+            </div>
+          )}
+        </Card>
+        <Card title="Bots">
+          {bots.length === 0 && <p className="text-sm text-muted">No bots yet. Add one and give its token to your bot process.</p>}
+          {bots.map((b) => (
+            <div key={b.id} className="border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-primary">{b.name}</span>
+                <span className="text-xs text-muted">member id: {b.id}</span>
+                <span className="ml-auto flex gap-1">
+                  <button type="button" className="rounded bg-input px-2 py-1 text-xs text-primary" onClick={async () => {
+                    const res = await fetch("/api/bots", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.id }) });
+                    if (res.ok) {
+                      toast("Bot token rotated");
+                      await refresh();
+                    }
+                  }}>
+                    Rotate Token
+                  </button>
+                  <button type="button" className="rounded bg-input px-2 py-1 text-xs text-danger" onClick={async () => {
+                    await fetch(`/api/bots?id=${b.id}`, { method: "DELETE" });
+                    await refresh();
+                  }}>
+                    Delete
+                  </button>
+                </span>
+              </div>
+              <code className="mt-1 block break-all rounded bg-input px-2 py-1 text-[11px] text-muted">Authorization: Bearer {b.token}</code>
+            </div>
+          ))}
+          <div className="mt-3 flex gap-2">
+            <input placeholder="New bot name" value={form.botName ?? ""} onChange={(e) => setForm({ ...form, botName: e.target.value })} className={inputCls} />
+            <button
+              type="button"
+              className={btnCls}
+              onClick={async () => {
+                const res = await fetch("/api/bots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.botName, guildId }) });
+                const data = (await res.json().catch(() => ({}))) as { error?: string };
+                if (res.ok) {
+                  setForm({});
+                  toast("Bot created. Copy its token.");
+                  await refresh();
+                } else toast(data.error ?? "Could not create bot");
+              }}
+            >
+              Create Bot
+            </button>
+          </div>
+        </Card>
+        <Card title="Slash commands">
+          {cmds.map((c) => (
+            <div key={c.id} className="flex items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <span className="text-sm font-medium text-accent">/{c.name}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted">{c.description} → {c.response}</span>
+              {!c.builtin && (boot.guildPermissions[guildId] ?? []).includes("MANAGE_GUILD") && (
+                <button
+                  type="button"
+                  className="text-xs text-danger"
+                  onClick={async () => {
+                    await fetch(`/api/commands?id=${c.id}`, { method: "DELETE" });
+                    await refresh();
+                  }}
+                >
+                  Delete
+                </button>
+              )}
+            </div>
+          ))}
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            <input placeholder="command name" value={form.cmdName ?? ""} onChange={(e) => setForm({ ...form, cmdName: e.target.value })} className={inputCls} />
+            <input placeholder="description" value={form.cmdDesc ?? ""} onChange={(e) => setForm({ ...form, cmdDesc: e.target.value })} className={inputCls} />
+            <input placeholder="response ({{args}}, {{name}})" value={form.cmdResp ?? ""} onChange={(e) => setForm({ ...form, cmdResp: e.target.value })} className={inputCls} />
+          </div>
+          <button
+            type="button"
+            className={`${btnCls} mt-2`}
+            onClick={async () => {
+              const res = await fetch("/api/commands", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ guildId, name: form.cmdName, description: form.cmdDesc, response: form.cmdResp }),
+              });
+              const data = (await res.json().catch(() => ({}))) as { error?: string };
+              if (res.ok) {
+                setForm({});
+                toast("Command created");
+                await refresh();
+              } else toast(data.error ?? "Could not create command");
+            }}
+          >
+            Add Command
+          </button>
+        </Card>
+        <Card title="Incoming hookup for your existing bot">
+          <p className="text-sm text-muted">
+            Point your bot at <code className="text-accent">POST /api/bot/me</code> with its bearer token, then post to <code className="text-accent">POST /api/messages</code> and <code className="text-accent">POST /api/messages/react</code>. Full steps are in <code>docs/bot-workflow.md</code>.
+          </p>
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "members") {
+    const memberIds = [...new Set([guild.ownerId, ...roles.flatMap((r) => r.memberIds)])];
+    const members = boot.members.filter((m) => memberIds.includes(m.id));
+    return (
+      <div>
+        <PageTitle title="Members" desc={`${members.length} members in ${guild.name}`} />
+        <Card>
+          {members.map((m) => {
+            const mRoles = roles.filter((r) => r.memberIds.includes(m.id) && r.id !== guildId);
+            return (
+              <div key={m.id} className="flex flex-wrap items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
+                <button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => ctx.openProfile(m.id, guildId)}>
+                  {m.name}
+                </button>
+                {m.id === guild.ownerId && <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold">OWNER</span>}
+                {m.bot && <span className="rounded bg-accent px-1 text-[10px] font-semibold text-white">BOT</span>}
+                <span className="flex flex-wrap gap-1">
+                  {mRoles.map((r) => (
+                    <span key={r.id} className="rounded bg-input px-1.5 py-0.5 text-[11px]" style={{ color: r.color }}>
+                      {r.name}
+                    </span>
+                  ))}
+                </span>
+                <span className="ml-auto flex gap-1">
+                  {canRoles && (
+                    <button type="button" className="rounded bg-input px-2 py-1 text-xs text-primary" onClick={() => ctx.openProfile(m.id, guildId)}>
+                      Roles
+                    </button>
+                  )}
+                  {m.id !== boot.me && (boot.guildPermissions[guildId] ?? []).includes("KICK_MEMBERS") && (
+                    <button
+                      type="button"
+                      className="rounded bg-input px-2 py-1 text-xs text-danger"
+                      onClick={async () => {
+                        const res = await fetch(`/api/guilds/${guildId}/members/${m.id}`, {
+                          method: "DELETE",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ reason: "Kicked from settings" }),
+                        });
+                        toast(res.ok ? `Kicked ${m.name}` : "Could not kick");
+                        await refresh();
+                      }}
+                    >
+                      Kick
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "bans") {
+    return (
+      <div>
+        <PageTitle title="Bans" desc="People who cannot join this server." />
+        {canBan && (
+          <Card title="Ban someone">
+            <div className="flex flex-wrap gap-2">
+              <input placeholder="Member id or name" value={form.banName ?? ""} onChange={(e) => setForm({ ...form, banName: e.target.value })} className={`${inputCls} flex-1`} />
+              <input placeholder="Reason" value={form.banReason ?? ""} onChange={(e) => setForm({ ...form, banReason: e.target.value })} className={`${inputCls} flex-1`} />
+              <button
+                type="button"
+                className={btnDanger}
+                onClick={async () => {
+                  const name = (form.banName ?? "").trim();
+                  if (!name) return;
+                  const target = boot.members.find((m) => m.id === name || m.name.toLowerCase() === name.toLowerCase());
+                  const res = await fetch(`/api/guilds/${guildId}/bans`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ memberId: target?.id ?? name, reason: form.banReason ?? "" }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { error?: string };
+                  if (res.ok) {
+                    setForm({});
+                    toast("Member banned");
+                    const list = await fetch(`/api/guilds/${guildId}/bans`).then((r) => r.json());
+                    setBans(list.bans ?? []);
+                    await refresh();
+                  } else toast(data.error ?? "Could not ban");
+                }}
+              >
+                Ban
+              </button>
+            </div>
+          </Card>
+        )}
+        <Card title="Ban list">
+          {bans === null && <p className="text-sm text-muted">Loading…</p>}
+          {bans?.length === 0 && <p className="text-sm text-muted">No bans.</p>}
+          {bans?.map((b) => (
+            <div key={b.memberId} className="flex items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-primary">{b.memberName}</p>
+                <p className="text-xs text-muted">
+                  {b.reason || "No reason"} · by {boot.members.find((m) => m.id === b.by)?.name ?? b.by} · {shortTime(b.ts)}
+                </p>
+              </div>
+              {canBan && (
+                <button
+                  type="button"
+                  className={btnAlt}
+                  onClick={async () => {
+                    const res = await fetch(`/api/guilds/${guildId}/bans?memberId=${encodeURIComponent(b.memberId)}`, { method: "DELETE" });
+                    if (res.ok) toast(`Unbanned ${b.memberName}`);
+                    const list = await fetch(`/api/guilds/${guildId}/bans`).then((r) => r.json());
+                    setBans(list.bans ?? []);
+                    await refresh();
+                  }}
+                >
+                  Unban
+                </button>
+              )}
+            </div>
+          ))}
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "profile") {
+    return (
+      <div>
+        <PageTitle title="Server Profile" desc="How this server shows up on invites and the server rail." />
+        <Card>
+          <div className="mb-4 flex items-center gap-3 rounded-lg p-4" style={{ background: guild.color }}>
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-black/20 text-2xl font-bold text-white">{guild.icon || guild.name.slice(0, 2).toUpperCase()}</span>
+            <div>
+              <p className="text-lg font-bold text-white">{form.name ?? guild.name}</p>
+              <p className="text-sm text-white/85">{(form.description ?? guild.description) || "No description yet."}</p>
+            </div>
+          </div>
+          <Field label="Description">
+            <textarea value={form.description ?? guild.description} rows={3} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Banner colour">
+            <input type="color" value={form.color ?? guild.color} onChange={(e) => setForm({ ...form, color: e.target.value })} className="mt-1 h-9 w-24 rounded bg-input" />
+          </Field>
+          <button
+            type="button"
+            className={btnCls}
+            onClick={async () => {
+              const res = await fetch(`/api/guilds/${guildId}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ description: form.description ?? guild.description, color: form.color ?? guild.color }),
+              });
+              if (res.ok) {
+                toast("Server profile saved");
+                setForm({});
+                await refresh();
+              } else toast("You need Manage Server to edit this");
+            }}
+          >
+            Save Profile
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "delete") {
+    const isOwner = guild.ownerId === boot.me;
+    return (
+      <div>
+        <PageTitle title="Delete Server" desc="This removes every channel, message, role and invite in this server." />
+        <Card>
+          {!isOwner && <p className="mb-2 text-sm text-muted">Only the server owner ({boot.members.find((m) => m.id === guild.ownerId)?.name}) can delete this server.</p>}
+          <Field label={`Type "${guild.name}" to confirm`}>
+            <input value={form.confirm ?? ""} onChange={(e) => setForm({ ...form, confirm: e.target.value })} className={inputCls} disabled={!isOwner} />
+          </Field>
+          <button
+            type="button"
+            className={btnDanger}
+            disabled={!isOwner || form.confirm !== guild.name}
+            onClick={async () => {
+              const res = await fetch(`/api/guilds/${guildId}`, { method: "DELETE" });
+              const data = (await res.json().catch(() => ({}))) as { error?: string };
+              if (res.ok) {
+                const fallback = boot.channels.find((c) => c.guildId === null && (boot.channelPermissions[c.id]?.length ?? 0) > 0);
+                await refresh();
+                selectGuild(null);
+                if (fallback) selectChannel(fallback.id);
+                toast("Server deleted");
+                onClose();
+              } else toast(data.error ?? "Could not delete server");
+            }}
+          >
+            Delete Server
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  return <PageTitle title="Server Settings" />;
+}
+
+/* ------------------------------------------------------------------ */
+/* Role settings (nested)                                              */
+/* ------------------------------------------------------------------ */
+
+function RoleScreen({
+  screen,
+  push,
+  replace,
+}: {
+  screen: Extract<SettingsScreen, { kind: "role" }>;
+  push: (s: SettingsScreen) => void;
+  replace: (s: SettingsScreen) => void;
+}) {
+  const { boot, refresh, toast } = useApp();
+  const role = boot.roles.find((r) => r.id === screen.roleId);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const guildId = screen.guildId;
+  const members = boot.members.filter((m) => boot.roles.some((r) => r.guildId === guildId && r.memberIds.includes(m.id)));
+  const canEdit = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_ROLES");
+
+  if (!role) return <PageTitle title="Role not found" />;
+  const editable = canEdit && !role.managed && role.id !== guildId;
+  const editablePerms = canEdit && role.id !== guildId;
+
+  if (!screen.sub) {
+    return (
+      <div>
+        <PageTitle title={role.name} desc={role.id === guildId ? "The default role for everyone in the server." : "Choose what to edit for this role."} />
+        <div className="space-y-2">
+          {(
+            [
+              ["permissions", "Permissions", `${role.permissions.includes("ADMINISTRATOR") ? "Administrator" : `${role.permissions.length} allowed`}`],
+              ["display", "Colour & Display", `Colour ${role.color}`],
+              ["members", "Members", `${role.memberIds.length} members`],
+            ] as const
+          ).map(([sub, label, hint]) => (
+            <button
+              key={sub}
+              type="button"
+              onClick={() => push({ ...screen, sub })}
+              className="flex w-full items-center gap-3 rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] px-4 py-3 text-left hover-row ring-accent"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-primary">{label}</span>
+                <span className="block text-xs text-muted">{hint}</span>
+              </span>
+              <ChevronRight size={16} className="text-muted" />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (screen.sub === "permissions") {
+    const toggle = async (key: string) => {
+      const next = role.permissions.includes(key) ? role.permissions.filter((p) => p !== key) : [...role.permissions, key];
+      const res = await fetch(`/api/guilds/${guildId}/roles/${role.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ permissions: next }),
+      });
+      if (!res.ok) toast("You need Manage Roles to change this");
+      await refresh();
+    };
+    return (
+      <div>
+        <PageTitle title={`@${role.name} permissions`} desc="Server-level permissions. Channel and category overrides can allow or deny them again further down." />
+        {role.managed && <p className="mb-3 rounded bg-input p-2 text-xs text-muted">This role is managed by Nexus and cannot be edited.</p>}
+        <div className="mb-4 rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] p-3 text-xs text-muted">
+          <p className="font-semibold text-primary">Three states on every permission</p>
+          <p className="mt-1">
+            <span className="mr-1 rounded bg-[var(--c-online)] px-1.5 py-0.5 text-white">Allow</span> here turns the permission on for this role.{" "}
+            <span className="mx-1 rounded bg-input px-1.5 py-0.5">Inherit</span> leaves it to @everyone (default).{" "}
+            <span className="mx-1 rounded bg-[var(--c-danger)] px-1.5 py-0.5 text-white">Deny</span> is set on channel and category overwrites, where you see all three buttons for each permission.
+          </p>
+        </div>
+        {PERM_GROUPS.map((group) => {
+          const perms = PERMISSIONS.filter((p) => p.group === group);
+          if (!perms.length) return null;
+          return (
+            <Card key={group} title={`${group} Permissions`}>
+              {perms.map((p) => {
+                const allowed = role.permissions.includes(p.key);
+                return (
+                  <div key={p.key} className="flex items-center gap-3 border-b border-[var(--c-divider)] py-2.5 last:border-b-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-primary">{p.label}</p>
+                      <p className="text-xs text-muted">{p.description}</p>
+                      {p.key === "ADMINISTRATOR" && allowed && <p className="text-xs font-medium text-danger">Administrator grants every permission and bypasses all channel overrides.</p>}
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={allowed}
+                      aria-label={`${p.label} for ${role.name}`}
+                      disabled={!editablePerms}
+                      onClick={() => void toggle(p.key)}
+                      className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors disabled:opacity-40 ${allowed ? "bg-[var(--c-online)]" : "bg-[var(--c-divider)]"}`}
+                    >
+                      <span className={`block h-5 w-5 rounded-full bg-white transition-transform ${allowed ? "translate-x-5" : "translate-x-0"}`} />
+                    </button>
+                  </div>
+                );
+              })}
+            </Card>
+          );
+        })}
+        {!editablePerms && <p className="text-sm text-muted">You need Manage Roles to change this role.</p>}
+      </div>
+    );
+  }
+
+  if (screen.sub === "display") {
+    return (
+      <div>
+        <PageTitle title={`@${role.name} — Colour & Display`} />
+        <Card>
+          <Field label="Role name">
+            <input value={form.name ?? role.name} disabled={!editable} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Role colour">
+            <div className="mt-1 flex items-center gap-2">
+              <input type="color" value={form.color ?? role.color} disabled={!editable} onChange={(e) => setForm({ ...form, color: e.target.value })} className="h-9 w-16 rounded bg-input" />
+              <input value={form.color ?? role.color} disabled={!editable} onChange={(e) => setForm({ ...form, color: e.target.value })} className={inputCls} />
+            </div>
+          </Field>
+          <Toggle label="Display separately from online members" checked={form.hoist ? form.hoist === "1" : role.hoist} onChange={(v) => setForm({ ...form, hoist: v ? "1" : "0" })} />
+          <Toggle label="Allow anyone to @mention this role" checked={form.mentionable ? form.mentionable === "1" : role.mentionable} onChange={(v) => setForm({ ...form, mentionable: v ? "1" : "0" })} />
+          {editable && (
+            <button
+              type="button"
+              className={`${btnCls} mt-3`}
+              onClick={async () => {
+                const res = await fetch(`/api/guilds/${guildId}/roles/${role.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    name: form.name ?? role.name,
+                    color: form.color ?? role.color,
+                    hoist: form.hoist ? form.hoist === "1" : role.hoist,
+                    mentionable: form.mentionable ? form.mentionable === "1" : role.mentionable,
+                  }),
+                });
+                if (res.ok) {
+                  toast("Role saved");
+                  setForm({});
+                  await refresh();
+                } else toast("Could not save role");
+              }}
+            >
+              Save Role
+            </button>
+          )}
+          {editable && (
+            <button
+              type="button"
+              className={`${btnDanger} mt-3 sm:ml-2`}
+              onClick={async () => {
+                const res = await fetch(`/api/guilds/${guildId}/roles/${role.id}`, { method: "DELETE" });
+                if (res.ok) {
+                  toast("Role deleted");
+                  await refresh();
+                  replace({ kind: "guild", guildId, section: "roles" });
+                } else toast("Could not delete role");
+              }}
+            >
+              Delete Role
+            </button>
+          )}
+          {!editable && <p className="mt-3 text-sm text-muted">This role cannot be edited here.</p>}
+        </Card>
+      </div>
+    );
+  }
+
+  // members
+  return (
+    <div>
+      <PageTitle title={`@${role.name} — Members`} desc="Tick members to give them this role." />
+      <Card>
+        {members.map((m) => {
+          const has = role.memberIds.includes(m.id);
+          return (
+            <label key={m.id} className="flex cursor-pointer items-center gap-3 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <input
+                type="checkbox"
+                checked={has}
+                disabled={!canEdit || role.id === guildId}
+                onChange={async (e) => {
+                  const res = await fetch(`/api/guilds/${guildId}/roles/${role.id}/members`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ memberId: m.id, add: e.target.checked }),
+                  });
+                  if (!res.ok) toast("Could not update member roles");
+                  await refresh();
+                }}
+              />
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
+              <span className="text-sm text-primary">{m.name}</span>
+              {m.bot && <span className="rounded bg-accent px-1 text-[10px] font-semibold text-white">BOT</span>}
+            </label>
+          );
+        })}
+        {role.id === guildId && <p className="mt-2 text-xs text-muted">@everyone already includes all server members.</p>}
+      </Card>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Channel settings                                                    */
+/* ------------------------------------------------------------------ */
+
+function ChannelScreen({
+  screen,
+  onClose,
+  openSettings,
+}: {
+  screen: Extract<SettingsScreen, { kind: "channel" }>;
+  onClose: () => void;
+  openSettings: (s: SettingsScreen) => void;
+}) {
+  const { boot, refresh, toast, selectChannel, selectGuild, openModal } = useApp();
+  const { guildId, channelId } = screen;
+  const channel = boot.channels.find((c) => c.id === channelId);
+  const guild = boot.guilds.find((g) => g.id === guildId);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const canManage = (boot.channelPermissions[channelId] ?? []).includes("MANAGE_CHANNELS") || (boot.channelPermissions[channelId] ?? []).includes("MANAGE_THREADS");
+  const canManageRoles = (boot.guildPermissions[guildId] ?? []).includes("MANAGE_ROLES");
+  const canWebhooks = (boot.channelPermissions[channelId] ?? []).includes("MANAGE_WEBHOOKS");
+
+  if (!channel || !guild) return <PageTitle title="Channel not found" />;
+
+  if (screen.section === "overview") {
+    const categories = boot.categories.filter((c) => c.guildId === guildId);
+    const isThread = channel.type === "thread";
+    return (
+      <div>
+        <PageTitle title={`#${channel.name}`} desc={`Channel settings in ${guild.name}`} />
+        <Card>
+          <Field label="Channel name">
+            <input value={form.name ?? channel.name} disabled={!canManage} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
+          </Field>
+          {!isThread && (
+            <>
+              <Field label="Topic">
+                <textarea value={form.topic ?? channel.topic} disabled={!canManage} rows={2} onChange={(e) => setForm({ ...form, topic: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="Slowmode (seconds, 0 = off)" hint="Members without Manage Messages must wait this long between messages.">
+                <input type="number" min={0} value={form.slowmode ?? String(channel.slowmodeSec ?? 0)} disabled={!canManage} onChange={(e) => setForm({ ...form, slowmode: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="Category" hint="Channel permissions inherit from the category, which inherits from the server.">
+                <select value={form.categoryId ?? (channel.categoryId ?? "")} disabled={!canManage} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} className={inputCls}>
+                  {!channel.categoryId && <option value="">No category</option>}
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {canManage && (
+                <button
+                  type="button"
+                  className={btnCls}
+                  onClick={async () => {
+                    const res = await fetch(`/api/channels/${channelId}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        name: form.name ?? channel.name,
+                        topic: form.topic ?? channel.topic,
+                        slowmodeSec: Number(form.slowmode ?? channel.slowmodeSec ?? 0),
+                        categoryId: form.categoryId !== undefined ? form.categoryId || null : undefined,
+                      }),
+                    });
+                    const data = (await res.json().catch(() => ({}))) as { error?: string };
+                    if (res.ok) {
+                      toast("Channel saved");
+                      setForm({});
+                      await refresh();
+                    } else toast(data.error ?? "Could not save channel");
+                  }}
+                >
+                  Save Changes
+                </button>
+              )}
+              {canManageRoles && (
+                <button type="button" className={`${btnAlt} mt-3 sm:ml-2`} onClick={() => openSettings({ kind: "channel", guildId, channelId, section: "permissions" })}>
+                  Edit Permissions
+                </button>
+              )}
+            </>
+          )}
+          {isThread && <p className="text-sm text-muted">This is a thread in #{boot.channels.find((c) => c.id === channel.parentId)?.name}. Permissions come from the parent channel.</p>}
+        </Card>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button type="button" className={btnAlt} onClick={() => openSettings({ kind: "channel", guildId, channelId, section: "invites" })}>
+            Invites
+          </button>
+          <button type="button" className={btnAlt} onClick={() => openModal({ kind: "invite", guildId, channelId })}>
+            Invite People
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen.section === "permissions") {
+    return (
+      <div>
+        <PageTitle
+          title={`#${channel.name} permissions`}
+          desc={
+            channel.type === "thread"
+              ? "Threads inherit from their parent channel, then this override."
+              : channel.categoryId
+                ? `This channel inherits from the category "${boot.categories.find((c) => c.id === channel.categoryId)?.name}", which inherits from the server.`
+                : "This channel has no category, so it inherits straight from the server."
+          }
+        />
+        <PermissionMatrix targetId={channelId} targetKind="channel" guildId={guildId} />
+      </div>
+    );
+  }
+
+  if (screen.section === "invites") {
+    const invites = boot.invites.filter((i) => i.guildId === guildId && i.channelId === channelId);
+    return (
+      <div>
+        <PageTitle title={`#${channel.name} invites`} />
+        <Card>
+          {invites.length === 0 && <p className="text-sm text-muted">No invites point at this channel.</p>}
+          {invites.map((inv) => (
+            <div key={inv.code} className="flex items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <code className="rounded bg-input px-1.5 py-0.5 text-sm text-accent">/{inv.code}</code>
+              <span className="text-xs text-muted">{inv.uses} uses{inv.maxUses ? ` / ${inv.maxUses}` : ""}</span>
+              <button
+                type="button"
+                className="ml-auto rounded bg-input px-2 py-1 text-xs text-primary"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(inv.code).catch(() => {});
+                  toast("Invite code copied");
+                }}
+              >
+                Copy
+              </button>
+            </div>
+          ))}
+          <button type="button" className={`${btnCls} mt-3`} onClick={() => openModal({ kind: "invite", guildId, channelId })}>
+            Create Invite
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "webhooks") {
+    const webhooks = boot.webhooks.filter((w) => w.channelId === channelId);
+    return (
+      <div>
+        <PageTitle title={`#${channel.name} webhooks`} desc="Post messages into this channel from scripts." />
+        <Card>
+          {webhooks.length === 0 && <p className="text-sm text-muted">No webhooks in this channel.</p>}
+          {webhooks.map((w) => (
+            <div key={w.id} className="border-b border-[var(--c-divider)] py-2 last:border-b-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-primary">{w.name}</span>
+                <button
+                  type="button"
+                  className="ml-auto rounded bg-input px-2 py-1 text-xs text-danger"
+                  onClick={async () => {
+                    const res = await fetch(`/api/webhooks/${w.id}`, { method: "DELETE" });
+                    if (!res.ok) toast("You need Manage Webhooks");
+                    await refresh();
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+              <code className="mt-1 block break-all rounded bg-input px-2 py-1 text-[11px] text-muted">POST /api/webhooks/{w.id}/{w.token}</code>
+            </div>
+          ))}
+          {canWebhooks && (
+            <div className="mt-3 flex gap-2">
+              <input placeholder="Webhook name" value={form.whName ?? ""} onChange={(e) => setForm({ ...form, whName: e.target.value })} className={inputCls} />
+              <button
+                type="button"
+                className={btnCls}
+                onClick={async () => {
+                  const res = await fetch(`/api/guilds/${guildId}/webhooks`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ channelId, name: form.whName }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { error?: string };
+                  if (res.ok) {
+                    setForm({});
+                    toast("Webhook created");
+                    await refresh();
+                  } else toast(data.error ?? "Could not create webhook");
+                }}
+              >
+                Create Webhook
+              </button>
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "delete") {
+    return (
+      <div>
+        <PageTitle title={`Delete #${channel.name}`} desc="This removes the channel and all of its messages." />
+        <Card>
+          <Field label={`Type "${channel.name}" to confirm`}>
+            <input value={form.confirm ?? ""} onChange={(e) => setForm({ ...form, confirm: e.target.value })} className={inputCls} />
+          </Field>
+          <button
+            type="button"
+            className={btnDanger}
+            disabled={form.confirm !== channel.name}
+            onClick={async () => {
+              const res = await fetch(`/api/channels/${channelId}`, { method: "DELETE" });
+              const data = (await res.json().catch(() => ({}))) as { error?: string };
+              if (res.ok) {
+                toast("Channel deleted");
+                await refresh();
+                const fallback = boot.channels.find((c) => c.guildId === guildId && c.id !== channelId && c.type === "text" && (boot.channelPermissions[c.id] ?? []).includes("VIEW_CHANNEL"));
+                if (fallback) selectChannel(fallback.id);
+                onClose();
+              } else toast(data.error ?? "Could not delete channel");
+            }}
+          >
+            Delete Channel
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  return <PageTitle title="Channel Settings" />;
+}
+
+/* ------------------------------------------------------------------ */
+/* Category settings                                                   */
+/* ------------------------------------------------------------------ */
+
+function CategoryScreen({
+  screen,
+  onClose,
+  openSettings,
+}: {
+  screen: Extract<SettingsScreen, { kind: "category" }>;
+  onClose: () => void;
+  openSettings: (s: SettingsScreen) => void;
+}) {
+  const { boot, refresh, toast, selectGuild } = useApp();
+  const { guildId, categoryId } = screen;
+  const cat = boot.categories.find((c) => c.id === categoryId);
+  const [name, setName] = useState(cat?.name ?? "");
+  const [confirm, setConfirm] = useState("");
+  const channels = boot.channels.filter((c) => c.categoryId === categoryId);
+  if (!cat) return <PageTitle title="Category not found" />;
+
+  if (screen.section === "overview") {
+    return (
+      <div>
+        <PageTitle title={cat.name} desc="Category settings. Category permissions override the server and pass down to every channel inside." />
+        <Card>
+          <Field label="Category name">
+            <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
+          </Field>
+          <button
+            type="button"
+            className={btnCls}
+            onClick={async () => {
+              const res = await fetch(`/api/categories/${categoryId}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name }),
+              });
+              if (res.ok) {
+                toast("Category saved");
+                await refresh();
+              } else toast("You need Manage Channels to rename this");
+            }}
+          >
+            Save Changes
+          </button>
+        </Card>
+        <Card title="Channels in this category">
+          {channels.length === 0 && <p className="text-sm text-muted">No channels.</p>}
+          {channels.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              className="flex w-full items-center gap-2 border-b border-[var(--c-divider)] py-2 text-left text-sm hover-row last:border-b-0"
+              onClick={() => openSettings({ kind: "channel", guildId, channelId: c.id, section: "permissions" })}
+            >
+              <span className="flex-1 text-primary">#{c.name}</span>
+              <span className="text-xs text-muted">Channel permissions</span>
+              <ChevronRight size={14} className="text-muted" />
+            </button>
+          ))}
+        </Card>
+      </div>
+    );
+  }
+
+  if (screen.section === "permissions") {
+    return (
+      <div>
+        <PageTitle title={`${cat.name} permissions`} desc="These overwrites sit between the server roles and each channel." />
+        <PermissionMatrix targetId={categoryId} targetKind="category" guildId={guildId} />
+      </div>
+    );
+  }
+
+  if (screen.section === "delete") {
+    return (
+      <div>
+        <PageTitle title={`Delete ${cat.name}`} desc="Channels inside stay, but move to no category." />
+        <Card>
+          <Field label={`Type "${cat.name}" to confirm`}>
+            <input value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+          </Field>
+          <button
+            type="button"
+            className={btnDanger}
+            disabled={confirm !== cat.name}
+            onClick={async () => {
+              const res = await fetch(`/api/categories/${categoryId}`, { method: "DELETE" });
+              if (res.ok) {
+                toast("Category deleted");
+                await refresh();
+                selectGuild(guildId);
+                onClose();
+              } else toast("Could not delete category");
+            }}
+          >
+            Delete Category
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  return <PageTitle title="Category Settings" />;
+}
