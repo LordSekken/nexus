@@ -240,7 +240,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
         >
           {textIcon(c)}
           <span className="min-w-0 flex-1 truncate">{c.name}</span>
-          {c.type === "voice" && inVoice.length > 0 && (
+          {(c.type === "voice" || c.type === "stage") && inVoice.length > 0 && (
             <span className="rounded-full bg-[var(--c-side)] px-1.5 text-[11px] font-semibold text-muted tabular-nums" aria-label={`${inVoice.length} in voice`}>
               {inVoice.length}
             </span>

@@ -17,24 +17,45 @@ function VideoTile({ stream, muted, label }: { stream: MediaStream; muted?: bool
   return <video ref={ref} autoPlay playsInline muted={muted} aria-label={label} className="h-full w-full object-cover" />;
 }
 
-/** Voice channel room: join/leave, participants, mute, deafen, push to talk, screen share. */
+/** Voice channel room: join/leave, participants, mute, deafen, push to talk, screen share. Stage channels: speakers and a listening audience with raise hand. */
 export default function VoiceRoom({ channel }: { channel: Channel }) {
-  const { boot, voice } = useApp();
+  const { boot, voice, toast, canChannel } = useApp();
   const joined = voice.channelId === channel.id;
   const participants = voice.rooms[channel.id] ?? [];
   const memberOf = (id: string) => boot.members.find((m) => m.id === id);
   const me = memberOf(boot.me);
+  const isStage = channel.type === "stage";
+  const myP = participants.find((p) => p.userId === boot.me);
+  const myRole: "speaker" | "audience" = isStage ? myP?.role ?? "audience" : "speaker";
+  const speakers = isStage ? participants.filter((p) => (p.role ?? "speaker") === "speaker") : participants;
+  const audience = isStage ? participants.filter((p) => (p.role ?? "speaker") === "audience") : [];
+  const canModerate = isStage && !!channel.guildId && canChannel(channel.id, "MANAGE_CHANNELS");
+  const speakerOnly = isStage && myRole !== "speaker";
+
+  async function stageAction(payload: Record<string, unknown>, okMsg?: string) {
+    const res = await fetch("/api/voice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) toast(data.error ?? "Stage action failed");
+    else if (okMsg) toast(okMsg);
+  }
 
   if (!joined) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="chat-area">
         <Volume2 size={48} className="text-muted" />
-        <h2 className="text-xl font-semibold text-header">{channel.name}</h2>
+        <h2 className="text-xl font-semibold text-header">
+          {isStage ? "Stage · " : ""}
+          {channel.name}
+        </h2>
         {channel.topic && <p className="max-w-sm text-sm text-muted">{channel.topic}</p>}
         {participants.length > 0 ? (
           <div className="flex flex-col items-center gap-1.5" data-testid="voice-waiting-list">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-              {participants.length} in voice
+              {isStage ? `${speakers.length} on stage · ${audience.length} listening` : `${participants.length} in voice`}
             </p>
             <div className="flex flex-wrap justify-center gap-3">
               {participants.map((p) => {
@@ -53,7 +74,9 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
             </div>
           </div>
         ) : (
-          <p className="max-w-sm text-sm text-muted">Nobody is in voice right now. Join to start a call with the server.</p>
+          <p className="max-w-sm text-sm text-muted">
+            {isStage ? "The stage is empty. Join to open the stage and speak." : "Nobody is in voice right now. Join to start a call with the server."}
+          </p>
         )}
         <button
           type="button"
@@ -62,8 +85,13 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
           data-testid="voice-join"
           className="mt-2 rounded-lg bg-[var(--c-online)] px-4 py-2 text-sm font-semibold text-[#0b1f14] ring-accent disabled:opacity-60"
         >
-          {voice.connecting ? "Connecting…" : "Join Voice"}
+          {voice.connecting ? "Connecting…" : isStage ? "Join Stage" : "Join Voice"}
         </button>
+        {isStage && (
+          <p className="max-w-sm text-[11px] text-muted">
+            The first person on the stage speaks. Everyone else joins the audience and can raise a hand to speak.
+          </p>
+        )}
         {voice.error && (
           <p className="max-w-sm rounded bg-danger-soft px-2 py-1 text-xs" role="alert">
             {voice.error}
@@ -77,15 +105,20 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
     );
   }
 
-  const tileIds = [boot.me, ...participants.map((p) => p.userId).filter((id) => id !== boot.me)];
+  const tileIds = isStage ? speakers.map((p) => p.userId) : [boot.me, ...participants.map((p) => p.userId).filter((id) => id !== boot.me)];
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="chat-area">
       <div className="min-h-0 flex-1 overflow-y-auto p-4 scroll-thin">
         <div className="mb-3 flex items-center gap-2">
           <span className="flex items-center gap-1.5 rounded-full bg-[var(--c-online-soft)] px-2.5 py-1 text-[12px] font-semibold text-[var(--c-online)]">
-            <Volume2 size={13} /> Voice connected
+            <Volume2 size={13} /> {isStage ? "Stage connected" : "Voice connected"}
           </span>
+          {isStage && (
+            <span className="rounded-full bg-input px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-primary" data-testid="stage-role">
+              {myRole === "speaker" ? "Speaker" : "Audience"}
+            </span>
+          )}
           <span className="truncate text-sm text-muted">{channel.name}</span>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="voice-room">
@@ -131,7 +164,96 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
               </div>
             );
           })}
+          {isStage && tileIds.length === 0 && (
+            <p className="text-sm text-muted" data-testid="stage-no-speakers">
+              No speakers on stage yet.
+            </p>
+          )}
         </div>
+        {isStage && (
+          <div className="mt-4 rounded-xl border border-[var(--c-divider)] bg-[var(--c-side)] p-3" data-testid="stage-panel">
+            {myRole === "audience" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm text-primary">You are in the audience.</span>
+                <button
+                  type="button"
+                  data-testid="stage-raise-hand"
+                  onClick={() => void stageAction({ action: "raiseHand", raised: !myP?.handRaised }, myP?.handRaised ? "Hand lowered" : "Hand raised. A speaker can invite you up.")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ring-accent ${
+                    myP?.handRaised ? "bg-[var(--c-idle)] text-[#1f1500]" : "bg-input text-primary"
+                  }`}
+                >
+                  {myP?.handRaised ? "Lower Hand" : "Raise Hand"}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm text-primary">You are on stage as a speaker.</span>
+                <button
+                  type="button"
+                  data-testid="stage-step-down"
+                  onClick={() => void stageAction({ action: "moveToAudience", channelId: channel.id, userId: boot.me }, "You moved to the audience")}
+                  className="rounded-lg bg-input px-3 py-1.5 text-xs font-semibold text-primary ring-accent"
+                >
+                  Step Down
+                </button>
+              </div>
+            )}
+            {canModerate && speakers.some((p) => p.userId !== boot.me) && (
+              <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="stage-speaker-moderate">
+                {speakers
+                  .filter((p) => p.userId !== boot.me)
+                  .map((p) => {
+                    const m = memberOf(p.userId);
+                    if (!m) return null;
+                    return (
+                      <button
+                        key={p.userId}
+                        type="button"
+                        data-testid={`stage-demote-${p.userId}`}
+                        onClick={() => void stageAction({ action: "moveToAudience", channelId: channel.id, userId: p.userId }, `${m.name} moved to the audience`)}
+                        className="rounded-lg bg-input px-2.5 py-1 text-xs text-primary ring-accent"
+                      >
+                        Move {m.name} to audience
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+            <p className="mb-1 mt-3 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Audience · {audience.length}
+            </p>
+            {audience.length === 0 && <p className="text-xs text-muted">No one is in the audience.</p>}
+            {audience.map((p) => {
+              const m = memberOf(p.userId);
+              if (!m) return null;
+              return (
+                <div key={p.userId} className="flex items-center gap-2 py-1 text-sm" data-testid={`stage-audience-${p.userId}`}>
+                  <Avatar name={m.name} color={m.color} size={22} presence={presenceOf(m)} bot={m.bot} />
+                  <span className="min-w-0 flex-1 truncate text-primary">
+                    {m.name}
+                    {p.userId === boot.me ? " (you)" : ""}
+                  </span>
+                  {p.handRaised && (
+                    <span className="text-xs text-[var(--c-idle)]" data-testid={`stage-hand-${p.userId}`}>
+                      ✋ Hand raised
+                    </span>
+                  )}
+                  {p.handRaised && (myRole === "speaker" || canModerate) && (
+                    <button
+                      type="button"
+                      data-testid={`stage-approve-${p.userId}`}
+                      onClick={() => void stageAction({ action: "approveSpeaker", channelId: channel.id, userId: p.userId }, `${m.name} is now a speaker`)}
+                      className="rounded-lg bg-[var(--c-accent)] px-2.5 py-1 text-xs font-semibold text-white ring-accent"
+                    >
+                      Invite to speak
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {voice.error && (
           <p className="mt-3 max-w-md rounded bg-danger-soft px-2 py-1 text-xs" role="alert">
             {voice.error}
@@ -175,7 +297,9 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
           aria-pressed={voice.muted}
           aria-label={voice.muted ? "Unmute microphone" : "Mute microphone"}
           data-testid="voice-mute"
-          className={`rounded-full p-2.5 ring-accent ${voice.muted ? "bg-[var(--c-dnd)] text-white" : "bg-input text-muted hover:text-primary"}`}
+          disabled={speakerOnly}
+          title={speakerOnly ? "Only speakers can use the microphone. Raise your hand to speak." : undefined}
+          className={`rounded-full p-2.5 ring-accent disabled:opacity-40 ${voice.muted ? "bg-[var(--c-dnd)] text-white" : "bg-input text-muted hover:text-primary"}`}
         >
           {voice.muted ? <MicOff size={18} /> : <Mic size={18} />}
         </button>
@@ -196,7 +320,7 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
           aria-label={voice.cameraOn ? "Turn camera off" : "Turn camera on"}
           title={voice.canCamera ? "Toggle camera" : "Camera is not available in this browser"}
           data-testid="voice-camera"
-          disabled={!voice.canCamera}
+          disabled={!voice.canCamera || speakerOnly}
           className={`rounded-full p-2.5 ring-accent disabled:opacity-40 ${
             voice.cameraOn ? "bg-[var(--c-accent)] text-white" : "bg-input text-muted hover:text-primary"
           }`}
@@ -210,7 +334,7 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
           aria-label={voice.screenSharing ? "Stop screen share" : "Share screen"}
           title={voice.canShareScreen ? "Share your screen" : "Screen share needs a desktop browser"}
           data-testid="voice-screen"
-          disabled={!voice.canShareScreen}
+          disabled={!voice.canShareScreen || speakerOnly}
           className={`rounded-full p-2.5 ring-accent disabled:opacity-40 ${
             voice.screenSharing ? "bg-[var(--c-accent)] text-white" : "bg-input text-muted hover:text-primary"
           }`}
@@ -234,6 +358,19 @@ export default function VoiceRoom({ channel }: { channel: Channel }) {
             }`}
           >
             Hold to talk (Space)
+          </button>
+        )}
+        {isStage && myRole === "audience" && (
+          <button
+            type="button"
+            data-testid="stage-hand-control"
+            onClick={() => void stageAction({ action: "raiseHand", raised: !myP?.handRaised }, myP?.handRaised ? "Hand lowered" : "Hand raised. A speaker can invite you up.")}
+            aria-pressed={!!myP?.handRaised}
+            className={`rounded-full px-4 py-2 text-xs font-semibold ring-accent ${
+              myP?.handRaised ? "bg-[var(--c-idle)] text-[#1f1500]" : "bg-input text-primary"
+            }`}
+          >
+            {myP?.handRaised ? "Lower Hand" : "Raise Hand"}
           </button>
         )}
         <button

@@ -1,5 +1,5 @@
 import { publish } from "./events";
-import { ApiError, getStore, canAccessChannel, requireChannel } from "./store";
+import { ApiError, getStore, canAccessChannel, guildPermission, requireChannel } from "./store";
 
 export type VoiceParticipant = {
   userId: string;
@@ -9,6 +9,10 @@ export type VoiceParticipant = {
   screen: boolean;
   camera: boolean;
   joinedAt: string;
+  /** Stage channels: speaker can talk, audience listens. Voice channels: everyone is a speaker. */
+  role?: "speaker" | "audience";
+  /** Stage audience: raised hand to ask to speak. */
+  handRaised?: boolean;
 };
 
 type VoiceState = Map<string, Map<string, VoiceParticipant>>;
@@ -73,7 +77,7 @@ function publishState(channelId: string): void {
 export function joinVoice(channelId: string, userId: string): VoiceParticipant[] {
   const s = getStore();
   const ch = requireChannel(s, channelId);
-  if (ch.type !== "voice") throw new ApiError(400, "This channel is not a voice channel");
+  if (ch.type !== "voice" && ch.type !== "stage") throw new ApiError(400, "This channel is not a voice or stage channel");
   if (!ch.guildId) throw new ApiError(400, "Voice is only available in server channels");
   if (!canAccessChannel(s, userId, channelId)) throw new ApiError(403, "You cannot view this channel");
   if (!s.members.some((m) => m.id === userId)) throw new ApiError(404, "Member not found");
@@ -87,6 +91,9 @@ export function joinVoice(channelId: string, userId: string): VoiceParticipant[]
   rooms().set(channelId, room);
   const existing = room.get(userId);
   if (!existing) {
+    const isStage = ch.type === "stage";
+    // On a stage the first person becomes the speaker; everyone else joins the audience.
+    const hasSpeaker = [...room.values()].some((p) => (p.role ?? "speaker") === "speaker");
     room.set(userId, {
       userId,
       channelId,
@@ -95,6 +102,8 @@ export function joinVoice(channelId: string, userId: string): VoiceParticipant[]
       screen: false,
       camera: false,
       joinedAt: new Date().toISOString(),
+      role: isStage && hasSpeaker ? "audience" : "speaker",
+      handRaised: false,
     });
     publishState(channelId);
   }
@@ -110,6 +119,55 @@ export function leaveVoice(userId: string): { channelId: string } | null {
     }
   }
   return null;
+}
+
+function requireStage(s: ReturnType<typeof getStore>, channelId: string) {
+  const ch = requireChannel(s, channelId);
+  if (ch.type !== "stage") throw new ApiError(400, "This channel is not a stage channel");
+  return ch;
+}
+
+/** Stage audience: raise or lower your hand to ask to speak. */
+export function raiseHand(userId: string, raised: boolean): VoiceParticipant {
+  const s = getStore();
+  const p = getUserVoice(userId);
+  if (!p) throw new ApiError(400, "You are not in a stage channel");
+  requireStage(s, p.channelId);
+  if ((p.role ?? "speaker") !== "audience") throw new ApiError(400, "Only the audience can raise a hand");
+  p.handRaised = raised;
+  publishState(p.channelId);
+  return p;
+}
+
+/** A speaker or a moderator invites someone from the audience onto the stage. */
+export function approveSpeaker(channelId: string, targetId: string, actorId: string): VoiceParticipant {
+  const s = getStore();
+  const ch = requireStage(s, channelId);
+  const actor = getUserVoice(actorId);
+  const actorIsSpeaker = !!actor && actor.channelId === channelId && (actor.role ?? "speaker") === "speaker";
+  const moderator = !!ch.guildId && guildPermission(s, ch.guildId, actorId, "MANAGE_CHANNELS");
+  if (!actorIsSpeaker && !moderator) throw new ApiError(403, "Only a speaker or a moderator can invite someone to speak");
+  const room = rooms().get(channelId);
+  const target = room?.get(targetId);
+  if (!target) throw new ApiError(400, "That member is not in this stage");
+  target.role = "speaker";
+  target.handRaised = false;
+  publishState(channelId);
+  return target;
+}
+
+/** Move a speaker back to the audience (moderator), or step down yourself. */
+export function moveToAudience(channelId: string, targetId: string, actorId: string): VoiceParticipant {
+  const s = getStore();
+  const ch = requireStage(s, channelId);
+  const moderator = !!ch.guildId && guildPermission(s, ch.guildId, actorId, "MANAGE_CHANNELS");
+  if (actorId !== targetId && !moderator) throw new ApiError(403, "Only a moderator can move another speaker");
+  const target = rooms().get(channelId)?.get(targetId);
+  if (!target) throw new ApiError(400, "That member is not in this stage");
+  target.role = "audience";
+  target.handRaised = false;
+  publishState(channelId);
+  return target;
 }
 
 export function setVoiceState(

@@ -2540,7 +2540,7 @@ function EventsCard({ guildId }: { guildId: string }) {
   const [channelId, setChannelId] = useState("");
   const [busy, setBusy] = useState(false);
   const events = (boot.events ?? []).filter((ev) => ev.guildId === guildId).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  const channels = boot.channels.filter((c) => c.guildId === guildId && (c.type === "voice" || c.type === "text" || c.type === "announcement"));
+  const channels = boot.channels.filter((c) => c.guildId === guildId && (c.type === "voice" || c.type === "stage" || c.type === "text" || c.type === "announcement"));
   const create = async () => {
     if (!title.trim() || !startsAt) {
       toast("Add an event title and start time");

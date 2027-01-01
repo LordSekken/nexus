@@ -331,7 +331,7 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
     return <ForumView channel={channel} />;
   }
 
-  if (channel.type === "voice" && !embedded) {
+  if ((channel.type === "voice" || channel.type === "stage") && !embedded) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="voice-view">
         <div className="flex min-h-0 flex-1 flex-col">

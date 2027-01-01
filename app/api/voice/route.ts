@@ -4,8 +4,11 @@ import {
   channelParticipants,
   getAllVoiceState,
   getVisibleVoiceState,
+  approveSpeaker,
   joinVoice,
   leaveVoice,
+  moveToAudience,
+  raiseHand,
   setVoiceState,
 } from "@/lib/voice";
 
@@ -25,7 +28,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST { action: "join", channelId } | { action: "leave" } | { action: "state", muted?, deafened?, screen?, camera? } */
+/** POST { action: "join", channelId } | { action: "leave" } | { action: "state", muted?, deafened?, screen?, camera? } | { action: "raiseHand", raised } | { action: "approveSpeaker" | "moveToAudience", channelId, userId } */
 export async function POST(req: NextRequest) {
   try {
     const actor = actorId(req);
@@ -50,7 +53,18 @@ export async function POST(req: NextRequest) {
       });
       return json({ ok: true, me: p, participants: channelParticipants(p.channelId), voice: getVisibleVoiceState(actor) });
     }
-    return json({ error: "action must be join, leave or state" }, 400);
+    if (action === "raiseHand") {
+      const p = raiseHand(actor, !!data.raised);
+      return json({ ok: true, me: p, voice: getVisibleVoiceState(actor) });
+    }
+    if (action === "approveSpeaker" || action === "moveToAudience") {
+      const channelId = String(data.channelId ?? "");
+      const userId = String(data.userId ?? "");
+      if (!channelId || !userId) return json({ error: "channelId and userId required" }, 400);
+      const p = action === "approveSpeaker" ? approveSpeaker(channelId, userId, actor) : moveToAudience(channelId, userId, actor);
+      return json({ ok: true, member: p, voice: getVisibleVoiceState(actor) });
+    }
+    return json({ error: "action must be join, leave, state, raiseHand, approveSpeaker or moveToAudience" }, 400);
   } catch (e) {
     return errorResponse(e);
   }

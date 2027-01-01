@@ -10,6 +10,8 @@ export type VoiceParticipant = {
   screen: boolean;
   camera: boolean;
   joinedAt: string;
+  role?: "speaker" | "audience";
+  handRaised?: boolean;
 };
 
 export type VoiceApi = {
