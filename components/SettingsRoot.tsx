@@ -462,6 +462,7 @@ function UserScreen({ section }: { section: string }) {
           <Toggle label="Unread badge" checked={n.unreadBadge} onChange={(v) => void saveSettings({ notifications: { ...n, unreadBadge: v } })} />
         </Card>
         <BrowserNotificationCard />
+        <PushCard />
       </div>
     );
   }
@@ -2596,6 +2597,141 @@ function ScreeningCard({ guildId }: { guildId: string }) {
         <button type="button" onClick={() => void save()} disabled={busy} className={btnCls} data-testid="screening-save">
           {enabled ? "Save and turn on" : "Save"}
         </button>
+      </div>
+    </Card>
+  );
+}
+
+
+function pushKeyToBytes(base64: string): Uint8Array {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const b64 = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function PushCard() {
+  const { toast } = useApp();
+  const [supported, setSupported] = useState(false);
+  const [secure, setSecure] = useState(true);
+  const [permission, setPermission] = useState<NotificationPermission>("default");
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [endpoint, setEndpoint] = useState("");
+
+  useEffect(() => {
+    const ok = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+    setSupported(ok);
+    if (typeof window === "undefined") return;
+    setSecure(window.isSecureContext);
+    if (!ok) return;
+    setPermission(Notification.permission);
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then(() => navigator.serviceWorker.ready)
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => {
+        setSubscribed(!!sub);
+        setEndpoint(sub?.endpoint ?? "");
+      })
+      .catch(() => {});
+  }, []);
+
+  const enable = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (!window.isSecureContext) {
+        toast("Push needs HTTPS (or localhost). Open Nexus over https to turn it on.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      setPermission(perm);
+      if (perm !== "granted") {
+        toast("Notifications were not allowed in this browser");
+        return;
+      }
+      const reg = await navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready);
+      const keyRes = await fetch("/api/push/key");
+      const { publicKey } = (await keyRes.json()) as { publicKey?: string };
+      if (!publicKey) {
+        toast("Could not get the push key from the server");
+        return;
+      }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyToBytes(publicKey) as unknown as BufferSource });
+      }
+      const json = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+      const res = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: json.keys?.p256dh, auth: json.keys?.auth } }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        setSubscribed(true);
+        setEndpoint(sub.endpoint);
+        toast("Push is on for this device");
+      } else toast(data.error ?? "Could not save the push subscription");
+    } catch {
+      toast("Could not turn on push in this browser");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disable = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      const ep = sub?.endpoint ?? endpoint;
+      if (sub) await sub.unsubscribe().catch(() => {});
+      if (ep) {
+        await fetch("/api/push/subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: ep }),
+        }).catch(() => {});
+      }
+      setSubscribed(false);
+      setEndpoint("");
+      toast("Push is off for this device");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="Push on this device (app closed)">
+      <div data-testid="push-card">
+        <p className="mb-2 text-sm text-muted">
+          Get a notification for @mentions, replies and DMs when Nexus is closed. Uses your own server; no paid service.
+        </p>
+        {!supported && <p className="text-sm text-muted">This browser does not support web push. On iPhone, add Nexus to the Home Screen first.</p>}
+        {supported && !secure && (
+          <p className="text-sm text-muted">Push needs a secure connection (HTTPS). It works on localhost and on https addresses.</p>
+        )}
+        {supported && secure && (
+          <>
+            <p className="mb-2 text-sm text-primary" data-testid="push-status">
+              {subscribed ? "On for this device. You will get push while Nexus is closed." : permission === "denied" ? "Blocked in the browser settings for this site." : "Off."}
+            </p>
+            {subscribed ? (
+              <button type="button" onClick={() => void disable()} disabled={busy} className={btnAlt} data-testid="push-disable">
+                Turn off push
+              </button>
+            ) : (
+              <button type="button" onClick={() => void enable()} disabled={busy || permission === "denied"} className={btnCls} data-testid="push-enable">
+                Turn on push
+              </button>
+            )}
+          </>
+        )}
       </div>
     </Card>
   );

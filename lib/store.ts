@@ -14,6 +14,7 @@ import type {
   FriendRequest,
   Guild,
   Interaction,
+  PushSubscription,
   Invite,
   Member,
   Message,
@@ -36,7 +37,8 @@ import type {
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
 import { demoPasswordHash } from "./crypto";
-import { publish } from "./events";
+import { publish, hasSubscriber } from "./events";
+import { sendWebPush } from "./push";
 import {
   PERMISSION_KEYS,
   getChannelAncestors,
@@ -126,6 +128,7 @@ function migrateAuth(s: Store): void {
   if (!Array.isArray(s.events)) s.events = [];
   if (!Array.isArray(s.reports)) s.reports = [];
   if (!Array.isArray(s.interactions)) s.interactions = [];
+  if (!Array.isArray(s.pushSubscriptions)) s.pushSubscriptions = [];
   if (!s.screeningAccepted || typeof s.screeningAccepted !== "object") s.screeningAccepted = {};
   for (const guild of s.guilds) if (!guild.screening) guild.screening = { enabled: false, rules: [] };
   for (const guild of s.guilds) {
@@ -755,7 +758,14 @@ export function addMessage(input: AddMessageInput): Message {
     const muted = new Set(guildMemberIds(s, ch.guildId).filter((uid) => s.settings[uid]?.channelOverrides?.[ch.id] === "none"));
     if (muted.size) s.notifications = s.notifications.filter((n, idx) => idx < notifStart || n.channelId !== ch.id || !muted.has(n.userId));
   }
-  for (const n of s.notifications.slice(notifStart)) publish({ type: "notification", to: [n.userId], data: n });
+  for (const n of s.notifications.slice(notifStart)) {
+    publish({ type: "notification", to: [n.userId], data: n });
+    // Push only when the user has no open app (no live event stream) and has subscribed devices.
+    if (!hasSubscriber(n.userId)) {
+      const subs = (s.pushSubscriptions ?? []).filter((p) => p.userId === n.userId);
+      if (subs.length > 0) void deliverPush(s, n, subs).catch(() => {});
+    }
+  }
   // Sender's own mention flag stays cleared for this channel when they post.
   const selfState = s.readStates[input.authorId]?.[ch.id];
   if (selfState) selfState.mentions = 0;
@@ -2627,4 +2637,76 @@ export function forwardMessage(messageId: string, targetChannelId: string, actor
     stickerId: msg.stickerId,
     forwardedFrom: { channelId: src.id, channelName: src.name, authorName, ts: msg.ts },
   });
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Web push                                                            */
+/* ------------------------------------------------------------------ */
+
+async function deliverPush(s: Store, n: Notification, subs: PushSubscription[]): Promise<void> {
+  const ch = s.channels.find((c) => c.id === n.channelId);
+  const guild = ch?.guildId ? s.guilds.find((g) => g.id === ch.guildId) : undefined;
+  const msg = s.messages.find((m) => m.id === n.messageId);
+  const body = msg && (n.kind === "dm" || n.kind === "mention" || n.kind === "reply") ? `${n.text}: ${msg.text.slice(0, 140)}` : n.text;
+  const payload = JSON.stringify({
+    title: guild ? `${guild.name} · ${ch?.type === "dm" || ch?.type === "group-dm" ? "Direct message" : `#${ch?.name ?? ""}`}` : "Nexus",
+    body,
+    url: n.channelId ? `/#${n.channelId}` : "/",
+    tag: n.id,
+  });
+  let changed = false;
+  for (const sub of subs) {
+    try {
+      const res = await sendWebPush(sub, payload, { ttl: 600, urgent: n.kind === "dm" });
+      if (res.gone) {
+        s.pushSubscriptions = s.pushSubscriptions.filter((p) => p.id !== sub.id);
+        changed = true;
+      }
+    } catch {
+      /* endpoint unreachable: keep the subscription and try again next time */
+    }
+  }
+  if (changed) persist(s);
+}
+
+export function addPushSubscription(
+  userId: string,
+  input: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } },
+): { subscriptions: number } {
+  const s = getStore();
+  const endpoint = typeof input.endpoint === "string" ? input.endpoint.trim() : "";
+  const p256dh = typeof input.keys?.p256dh === "string" ? input.keys.p256dh.trim() : "";
+  const auth = typeof input.keys?.auth === "string" ? input.keys.auth.trim() : "";
+  if (!endpoint || !p256dh || !auth) throw new ApiError(400, "endpoint and keys.p256dh and keys.auth are required");
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    throw new ApiError(400, "endpoint must be a URL");
+  }
+  if (url.protocol !== "https:" && url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
+    throw new ApiError(400, "Push endpoints must use https");
+  }
+  try {
+    const pub = Buffer.from(p256dh, "base64url");
+    const sec = Buffer.from(auth, "base64url");
+    if (pub.length !== 65 || sec.length !== 16) throw new Error("bad keys");
+  } catch {
+    throw new ApiError(400, "Invalid subscription keys");
+  }
+  s.pushSubscriptions = s.pushSubscriptions.filter((p) => !(p.userId === userId && p.endpoint === endpoint));
+  const mine = s.pushSubscriptions.filter((p) => p.userId === userId);
+  if (mine.length >= 10) s.pushSubscriptions = s.pushSubscriptions.filter((p) => p.id !== mine[0].id);
+  s.pushSubscriptions.push({ id: nextId(s, "ps"), userId, endpoint, p256dh, auth, createdAt: new Date().toISOString() });
+  persist(s);
+  return { subscriptions: s.pushSubscriptions.filter((p) => p.userId === userId).length };
+}
+
+export function removePushSubscription(userId: string, endpoint: unknown): { subscriptions: number } {
+  const s = getStore();
+  if (typeof endpoint !== "string" || !endpoint) throw new ApiError(400, "endpoint required");
+  s.pushSubscriptions = s.pushSubscriptions.filter((p) => !(p.userId === userId && p.endpoint === endpoint));
+  persist(s);
+  return { subscriptions: s.pushSubscriptions.filter((p) => p.userId === userId).length };
 }

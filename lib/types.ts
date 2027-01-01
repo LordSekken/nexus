@@ -49,6 +49,15 @@ export type Report = {
   resolution?: string;
 };
 
+export type PushSubscription = {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  createdAt: string;
+};
+
 export type Reaction = {
   emoji: string;
   users: string[];
@@ -398,6 +407,7 @@ export type Store = {
   events: ScheduledEvent[];
   reports: Report[];
   interactions: Interaction[];
+  pushSubscriptions: PushSubscription[];
   /** guildId -> member ids that accepted the server rules. */
   screeningAccepted: Record<string, string[]>;
   nextId: number;

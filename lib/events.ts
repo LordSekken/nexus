@@ -62,3 +62,9 @@ export function publish(input: EventInput): NexusEvent {
 export function subscriberCount(): number {
   return subs().size;
 }
+
+/** True when this actor has at least one live event-stream connection (the app is open). */
+export function hasSubscriber(actorId: string): boolean {
+  for (const sub of subs().values()) if (sub.actorId === actorId) return true;
+  return false;
+}

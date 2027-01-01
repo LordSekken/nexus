@@ -414,6 +414,7 @@ export function seed(): Store {
     timeouts: [],
     reports: [],
     interactions: [],
+    pushSubscriptions: [],
     screeningAccepted: {},
     events: [
       {

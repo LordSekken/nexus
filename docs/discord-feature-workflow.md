@@ -314,7 +314,8 @@ Done in this batch:
 - **Small gaps**: sticker picker in the composer; thread archive (Unarchive in the thread banner and in the Threads popover archived list; archived threads reject posts and reactions); per-channel notification menu (All messages / Only @mentions / Mute channel) on channels and DMs; Close DM in the DM menu (reopens on a new message); Forward Message in the message menu; Block/Unblock in profiles (hides their messages in channels, search and DMs, and blocks new DMs both ways); Move Up/Move Down and long-press menus for channels (touch).
 - **Tests**: `tests/batch11.test.ts` (9 tests) covers reports and all actions, screening gate, bot buttons/selects/modal/callbacks, blocked users, DM close, forwarding, thread archive, channel override, stickers.
 - **Camera video**: camera button in voice controls, local camera tile, remote camera tile per member (screen share takes the tile first when both are on). `tests/phone.mjs` now runs 60/60 layout checks, including three camera checks with fake camera devices in two browser windows. Internet camera calls need the same TURN relay as voice.
-- **Still missing**: web push while the app is closed; DM close for group DMs; per-server notification overrides; native Android app.
+- **Web push** (batch 12): service worker `push` and `notificationclick` handlers, User Settings -> Notifications -> "Push on this device (app closed)" permission and subscribe flow, subscriptions stored per user, server generates and saves a VAPID key pair in `data/push-keys.json` and sends encrypted push (aes128gcm) for mentions, replies and DMs when the user has no open event stream. See `docs/push.md`.
+- **Still missing**: DM close for group DMs; per-server notification overrides; native Android app.
 
 ## Next pass (highest value first)
 
