@@ -210,9 +210,12 @@ async function main() {
     await shot(page, `${label}-member-screening`);
     check(`screens ${label}: member screening shows switch and rules box`, screeningText.includes("Require new members") && (await page.locator('[data-testid="screening-rules"]').isVisible()), screeningText.slice(0, 60).replace(/\n/g, " "));
 
-    // 3. Profile popout
+    // 3. Profile popout (open Kai from the member list, which is stable as chat history grows)
     await go();
-    await page.locator('[data-testid="chat-area"]:visible [aria-label$=" profile"]').first().click();
+    if (mobile) await page.locator('[data-testid="mobile-tab-members"]').click();
+    const kaiRow = page.locator('[data-testid="members-panel"]:visible button[title^="Kai"]').first();
+    if (await kaiRow.count()) await kaiRow.click();
+    else await page.locator('[data-testid="chat-area"]:visible [aria-label$=" profile"]').first().click();
     await page.waitForSelector('[data-testid="profile-joined"]', { timeout: 8000 });
     const profileText = await hasText(page, "profile-joined");
     await page.waitForTimeout(500);
@@ -220,6 +223,7 @@ async function main() {
     check(`screens ${label}: profile shows joined date, report and block buttons`, profileText.length > 5 && (await page.locator('[data-testid="profile-report"]').isVisible()) && (await page.locator('[data-testid="profile-block"]').isVisible()));
     await page.keyboard.press("Escape");
     await page.waitForTimeout(300);
+    if (mobile) await page.locator('[data-testid="mobile-tab-chat"]').click();
 
     // 4. Sticker picker
     await page.locator('[data-testid="sticker-button"]').first().click();
