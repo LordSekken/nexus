@@ -6,7 +6,7 @@ features and marks them **done**, **partial** or **missing**. It is updated afte
 Legend: **done** = works in the UI and is enforced on the server. **partial** = some of it works,
 or only the API exists. **missing** = not built yet.
 
-Last updated: batch 5 (live push events over SSE for the app and the bot gateway).
+Last updated: batch 6 (real file uploads on disk, 25 MB limit, thumbnails).
 
 ---
 
@@ -44,7 +44,7 @@ Last updated: batch 5 (live push events over SSE for the app and the bot gateway
 | Delete messages | **done** | Own messages, plus Manage Messages for moderators. |
 | Replies with reply line | **done** | Reply preview above input, reply line in chat, jump to original. |
 | Pinned messages | **done** | Pin/unpin with Pin Messages permission, pins side panel with jump. |
-| Attachments | **partial** | Images and files up to 2 MB stored inline as data URLs in the store. No disk/CDN upload. |
+| Attachments | **done** | `POST /api/files` saves files to disk under `data/uploads/` (25 MB per file, 6 per message, 10 per upload request) and messages link them as `/api/files/<id>`. |
 | Link and image embeds | **partial** | Auto link card and image embed for URLs; no oEmbed/site scraping, no video player. |
 | Message grouping | **done** | Same author within 5 minutes groups compact; day dividers. |
 | Slack-style markdown | **done** | Bold, italic, underline, strike, inline code, code blocks, quotes, spoilers. |
@@ -164,10 +164,12 @@ Last updated: batch 5 (live push events over SSE for the app and the bot gateway
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Attach images and files | **partial** | Up to 2 MB each, 6 per message, inline data URL; larger files are rejected. |
-| Image previews | **done** | Inline thumbnail in the message and in the composer before sending. |
+| Image previews | **done** | Small JPEG thumbnail made in the browser and stored beside the file (`?thumb=1`), shown in the composer and in the message; click opens the full image. |
 | Link preview cards | **done** | Site, URL, title for plain links; image links render as images. |
-| Server-side upload storage | **missing** | No upload endpoint, no files on disk, no CDN. |
-| Video / audio embeds | **partial** | Detected as embed type; no player. |
+| Server-side upload storage | **done** | Files served by `GET /api/files/<id>` with `nosniff` and a sandbox CSP; channel access is checked when the file belongs to a channel. |
+| Video / audio embeds | **partial** | Uploaded audio and video attachments play inline; URL embeds still have no player. |
+| Upload progress and failures | **done** | Per-file progress bar in the composer, server error text on the chip and in a toast, send is blocked while an upload runs. |
+| Content type checks and size limit | **done** | Extension allow-list, blocked types (html, svg, exe, scripts…), declared MIME must match the extension, image/video/audio/PDF/ZIP magic-byte check, 25 MB cap. |
 
 ## 15. Bots and webhooks
 

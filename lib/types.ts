@@ -24,6 +24,8 @@ export type Attachment = {
   size: number;
   type: string;
   url: string;
+  /** Smaller preview for images (GET /api/files/<id>?thumb=1). */
+  thumbUrl?: string;
   width?: number;
   height?: number;
 };

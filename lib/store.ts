@@ -209,15 +209,24 @@ export function normalizeAttachments(input: unknown): Attachment[] {
       const name = String(a.name ?? "file").slice(0, 120);
       const type = String(a.type ?? "application/octet-stream").slice(0, 80);
       const size = Math.max(0, Number(a.size ?? 0) || 0);
-      const url = typeof a.url === "string" && /^(https?:|\/api\/files\/)/.test(a.url)
-        ? a.url
-        : `data:${type};base64,`;
+      const url = typeof a.url === "string" ? a.url : "";
+      const isUpload = /^\/api\/files\/f-[a-z0-9]{4,40}$/.test(url);
+      const isRemote = /^https?:\/\//.test(url);
+      if (!isUpload && !isRemote) {
+        throw new ApiError(400, "Attachments must be uploaded first with POST /api/files");
+      }
+      const rawId = typeof a.id === "string" ? a.id : `att-${Date.now().toString(36)}-${i}`;
+      const id = isUpload ? url.split("/").pop()! : rawId;
+      const thumbUrl = isUpload && typeof a.thumbUrl === "string" && /^\/api\/files\/f-[a-z0-9]{4,40}\?thumb=1$/.test(a.thumbUrl)
+        ? a.thumbUrl
+        : undefined;
       return {
-        id: typeof a.id === "string" ? a.id : `att-${Date.now().toString(36)}-${i}`,
+        id,
         name,
         size,
         type,
         url,
+        thumbUrl,
         width: typeof a.width === "number" ? a.width : undefined,
         height: typeof a.height === "number" ? a.height : undefined,
       };

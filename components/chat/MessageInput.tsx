@@ -3,10 +3,55 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Paperclip, Plus, Send, Smile, X } from "@/components/icons";
 import { useApp } from "@/components/AppContext";
-import { EMOJIS } from "@/lib/client";
+import { EMOJIS, formatSize } from "@/lib/client";
 import type { MessageView } from "@/lib/types";
 
-type Attachment = { name: string; type: string; size: number; url: string };
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_ATTACHMENTS = 6;
+
+type Attachment = {
+  key: string;
+  name: string;
+  type: string;
+  size: number;
+  url?: string;
+  thumbUrl?: string;
+  width?: number;
+  height?: number;
+  progress: number;
+  uploading: boolean;
+  error?: string;
+};
+
+/** Draw a small JPEG preview for an image file (max 360px on the long side). */
+async function makeThumb(file: File): Promise<{ blob: Blob; width: number; height: number } | null> {
+  if (!file.type.startsWith("image/")) return null;
+  let objectUrl = "";
+  try {
+    objectUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("bad image"));
+      im.src = objectUrl;
+    });
+    const scale = Math.min(1, 360 / Math.max(img.naturalWidth, img.naturalHeight, 1));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    return blob ? { blob, width: img.naturalWidth, height: img.naturalHeight } : null;
+  } catch {
+    return null;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
 
 type Props = {
   channelId: string;
@@ -69,26 +114,93 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
     }
   }
 
+  function updateAttachment(key: string, patch: Partial<Attachment>) {
+    setAttachments((prev) => prev.map((a) => (a.key === key ? { ...a, ...patch } : a)));
+  }
+
+  async function uploadFile(file: File, key: string) {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      const msg = `"${file.name}" is larger than 25 MB`;
+      updateAttachment(key, { uploading: false, error: msg });
+      toast(msg);
+      return;
+    }
+    if (file.size === 0) {
+      const msg = `"${file.name}" is empty`;
+      updateAttachment(key, { uploading: false, error: msg });
+      toast(msg);
+      return;
+    }
+    const thumb = await makeThumb(file);
+    if (thumb) updateAttachment(key, { width: thumb.width, height: thumb.height });
+    const form = new FormData();
+    form.append("file", file, file.name);
+    form.append("channelId", channelId);
+    if (thumb) form.append("thumb", thumb.blob, "thumb.jpg");
+
+    await new Promise<void>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/files");
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) updateAttachment(key, { progress: Math.round((e.loaded / e.total) * 100) });
+      };
+      xhr.onload = () => {
+        let data: { files?: Array<{ id: string; name: string; size: number; type: string; url: string; thumbUrl?: string }>; error?: string } = {};
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && data.files?.[0]) {
+          const f = data.files[0];
+          setAttachments((prev) =>
+            prev.map((a) =>
+              a.key === key
+                ? { ...a, id: f.id, name: f.name, size: f.size, type: f.type, url: f.url, thumbUrl: f.thumbUrl, progress: 100, uploading: false }
+                : a,
+            ),
+          );
+        } else {
+          const msg = data.error ?? `Upload failed (${xhr.status})`;
+          updateAttachment(key, { uploading: false, error: msg });
+          toast(`${file.name}: ${msg}`);
+        }
+        resolve();
+      };
+      xhr.onerror = () => {
+        const msg = "Upload failed. Check your connection.";
+        updateAttachment(key, { uploading: false, error: msg });
+        toast(`${file.name}: ${msg}`);
+        resolve();
+      };
+      xhr.send(form);
+    });
+  }
+
   function pickFiles(files: FileList | null) {
     if (!files) return;
     if (!canAttach) {
       toast("You do not have permission to attach files here.");
       return;
     }
-    Array.from(files)
-      .slice(0, 6)
-      .forEach((file) => {
-        if (file.size > 2_000_000) {
-          toast(`${file.name} is larger than 2 MB.`);
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = () => {
-          const url = String(reader.result ?? "");
-          setAttachments((prev) => [...prev, { name: file.name, type: file.type || "application/octet-stream", size: file.size, url }]);
-        };
-        reader.readAsDataURL(file);
-      });
+    const room = Math.max(0, MAX_ATTACHMENTS - attachments.length);
+    const picked = Array.from(files).slice(0, room);
+    if (Array.from(files).length > room) toast(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
+    for (const file of picked) {
+      const key = `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          key,
+          name: file.name,
+          type: file.type || "application/octet-stream",
+          size: file.size,
+          progress: 0,
+          uploading: true,
+        },
+      ]);
+      void uploadFile(file, key);
+    }
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -104,14 +216,19 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
 
   async function send() {
     if (error) setError(null);
-    if (!trimmed && attachments.length === 0) return;
+    if (attachments.some((a) => a.uploading)) {
+      setError("Wait for the upload to finish before sending.");
+      return;
+    }
+    const ready = attachments.filter((a) => !a.error && a.url);
+    if (!trimmed && ready.length === 0) return;
     if (!canSend) {
       setError("You do not have permission to send messages here.");
       return;
     }
     let outText = trimmed;
     let kind: "action" | undefined;
-    if (!attachments.length && trimmed.startsWith("/")) {
+    if (!ready.length && trimmed.startsWith("/")) {
       const [rawCmd, ...rest] = trimmed.split(" ");
       const name = rawCmd.slice(1).toLowerCase();
       const cmd = commands.find((c) => c.name === name);
@@ -134,8 +251,18 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
       kind = data.kind;
       if (!outText) return;
     }
-    if (!outText && attachments.length === 0) return;
+    if (!outText && ready.length === 0) return;
 
+    const sendAttachments = ready.map((a) => ({
+      id: a.url!.split("/").pop()!,
+      name: a.name,
+      type: a.type,
+      size: a.size,
+      url: a.url!,
+      ...(a.thumbUrl ? { thumbUrl: a.thumbUrl } : {}),
+      ...(a.width ? { width: a.width } : {}),
+      ...(a.height ? { height: a.height } : {}),
+    }));
     const tempId = `tmp-${Date.now()}`;
     const optimistic: MessageView = {
       id: tempId,
@@ -145,7 +272,7 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
       ts: new Date().toISOString(),
       kind,
       reactions: [],
-      attachments: attachments.map((a, i) => ({ id: `tmp-att-${i}`, ...a })),
+      attachments: sendAttachments,
       embeds: [],
       mentions: [],
       replyToId: replyTo?.id,
@@ -164,7 +291,7 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
           text: outText,
           kind,
           replyToId: replyTo?.id,
-          attachments: attachments.length ? attachments : undefined,
+          attachments: sendAttachments.length ? sendAttachments : undefined,
         }),
       });
       if (!res.ok) {
@@ -240,19 +367,35 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
 
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 border-x border-t border-[var(--c-divider)] bg-[var(--c-chat)] px-3 py-2">
-          {attachments.map((a, i) => (
-            <div key={i} className="flex items-center gap-2 rounded-md border border-[var(--c-divider)] bg-[var(--c-side)] px-2 py-1 text-xs text-primary">
-              {a.type.startsWith("image/") ? (
+          {attachments.map((a) => (
+            <div
+              key={a.key}
+              data-testid="pending-attachment"
+              className={`flex items-center gap-2 rounded-md border px-2 py-1 text-xs ${a.error ? "border-[var(--c-dnd)] text-[var(--c-dnd)]" : "border-[var(--c-divider)] text-primary"} bg-[var(--c-side)]`}
+            >
+              {a.type.startsWith("image/") && a.url ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={a.url} alt={a.name} className="h-8 w-8 rounded object-cover" />
+                <img src={a.thumbUrl || a.url} alt={a.name} className="h-8 w-8 rounded object-cover" />
               ) : (
                 <Paperclip size={14} />
               )}
-              <span className="max-w-[140px] truncate">{a.name}</span>
+              <span className="flex flex-col">
+                <span className="max-w-[150px] truncate">{a.name}</span>
+                {a.uploading && (
+                  <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted" role="status" aria-label={`Uploading ${a.name}`}>
+                    <span className="h-1 w-16 overflow-hidden rounded-full bg-[var(--c-rail)]">
+                      <span className="block h-full rounded-full bg-[var(--c-accent)] transition-[width]" style={{ width: `${a.progress}%` }} />
+                    </span>
+                    {a.progress}%
+                  </span>
+                )}
+                {a.error && <span className="text-[10px]">{a.error}</span>}
+                {!a.uploading && !a.error && <span className="text-[10px] text-muted">{formatSize(a.size)}</span>}
+              </span>
               <button
                 type="button"
                 aria-label={`Remove ${a.name}`}
-                onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+                onClick={() => setAttachments((prev) => prev.filter((x) => x.key !== a.key))}
                 className="text-muted hover:text-primary"
               >
                 <X size={12} />
@@ -367,11 +510,11 @@ export default function MessageInput({ channelId, placeholder = "Message", reply
         >
           <Smile size={20} />
         </button>
-        {trimmed && (
+        {(trimmed || attachments.some((a) => !a.error && a.url)) && (
           <button
             type="button"
             onClick={() => void send()}
-            disabled={!canSend}
+            disabled={!canSend || attachments.some((a) => a.uploading)}
             className="rounded-lg bg-accent p-2 text-white disabled:opacity-40 ring-accent"
             aria-label="Send message"
           >

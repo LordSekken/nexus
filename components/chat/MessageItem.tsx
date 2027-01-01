@@ -275,15 +275,35 @@ export default function MessageItem({
               a.type.startsWith("image/") && (a.url.startsWith("data:") || a.url.startsWith("http") || a.url.startsWith("/api/files/")) ? (
                 <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="block max-w-full overflow-hidden rounded-lg border border-[var(--c-divider)] bg-[var(--c-rail)]">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={a.url} alt={a.name} className="max-h-80 max-w-full object-contain" />
+                  <img
+                    src={a.thumbUrl || a.url}
+                    alt={a.name}
+                    width={a.width}
+                    height={a.height}
+                    loading="lazy"
+                    className="max-h-80 max-w-full object-contain"
+                  />
                   <span className="block truncate px-2 py-1 text-[11px] text-muted">
                     {a.name} · {formatSize(a.size)}
                   </span>
                 </a>
+              ) : (a.type.startsWith("audio/") || a.type.startsWith("video/")) && a.url.startsWith("/api/files/") ? (
+                <div key={a.id} className="flex max-w-full flex-col gap-1 rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] p-2">
+                  {a.type.startsWith("video/") ? (
+                    // eslint-disable-next-line jsx-a11y/media-has-caption
+                    <video src={a.url} controls preload="metadata" className="max-h-80 max-w-full rounded" />
+                  ) : (
+                    // eslint-disable-next-line jsx-a11y/media-has-caption
+                    <audio src={a.url} controls preload="metadata" className="max-w-full" />
+                  )}
+                  <a href={a.url} download={a.name} className="truncate text-xs font-medium text-accent hover:underline">
+                    {a.name} <span className="text-muted">· {formatSize(a.size)}</span>
+                  </a>
+                </div>
               ) : (
                 <a
                   key={a.id}
-                  href={a.url && a.url.length > 20 ? a.url : "#"}
+                  href={a.url && a.url.length > 8 ? a.url : "#"}
                   download={a.name}
                   className="flex items-center gap-2 rounded-lg border border-[var(--c-divider)] bg-[var(--c-side)] px-3 py-2 text-sm text-primary hover:bg-hover"
                 >

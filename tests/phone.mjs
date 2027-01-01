@@ -136,6 +136,32 @@ async function main() {
   await p.locator('[data-testid="mobile-tab-channels"]').click();
   await p.locator('[data-channel-id="general"]:visible').first().click();
   await p.waitForSelector("#msg-m1", { timeout: 15000 });
+
+  // Real file upload: attach a tiny PNG, see the preview, send it, see it in chat
+  const TINY_PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await p.setInputFiles('input[type="file"]', { name: "phone-shot.png", mimeType: "image/png", buffer: TINY_PNG });
+  const pendingOk = await p
+    .waitForSelector('[data-testid="pending-attachment"] img[src^="/api/files/"]', { timeout: 15000 })
+    .then(() => true)
+    .catch(() => false);
+  check("phone: picked image uploads and shows a preview", pendingOk);
+  await p.waitForSelector('button[aria-label="Send message"]', { timeout: 5000 });
+  await p.click('button[aria-label="Send message"]');
+  const uploadedOk = await p
+    .waitForFunction(
+      () => {
+        const img = document.querySelector('[data-testid="chat-area"] img[src^="/api/files/"]');
+        return !!img && img.complete && img.naturalWidth > 0;
+      },
+      null,
+      { timeout: 15000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  check("phone: sent message shows the uploaded image", uploadedOk);
   await p.screenshot({ path: path.join(OUT, "phone-chat.png") });
 
   // PWA
