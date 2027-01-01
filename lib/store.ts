@@ -29,6 +29,7 @@ import type {
   Webhook,
 } from "./types";
 import { defaultSettings, seed, hoursAgo } from "./seed";
+import { demoPasswordHash } from "./crypto";
 import { publish } from "./events";
 import {
   PERMISSION_KEYS,
@@ -92,9 +93,28 @@ export function getStore(): Store {
   if (!g.__nexusStore) {
     const loaded = load();
     g.__nexusStore = loaded ?? seed();
+    migrateAuth(g.__nexusStore);
     if (!loaded) persist(g.__nexusStore);
   }
   return g.__nexusStore;
+}
+
+/** Older store files have no accounts/sessions: add demo accounts for human members. */
+function migrateAuth(s: Store): void {
+  if (!Array.isArray(s.accounts)) {
+    s.accounts = [];
+    for (const m of s.members) {
+      if (m.bot) continue;
+      s.accounts.push({
+        userId: m.id,
+        email: m.id === "me" ? (s.settings?.me?.email ?? "zac@nexus.local") : `${m.name.toLowerCase()}@nexus.local`,
+        passwordHash: demoPasswordHash(),
+        totpEnabled: false,
+        createdAt: m.createdAt ?? new Date().toISOString(),
+      });
+    }
+  }
+  if (!Array.isArray(s.sessions)) s.sessions = [];
 }
 
 /** Test helper: drop the in-memory store and start from a fresh seed (memory only). */

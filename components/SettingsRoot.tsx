@@ -357,41 +357,31 @@ function UserScreen({ section }: { section: string }) {
           <button
             type="button"
             className={btnCls}
-            onClick={() => {
+            data-testid="update-password"
+            onClick={async () => {
               if (!pw.current || pw.next.length < 8 || pw.next !== pw.confirm) {
                 toast("Enter your current password and a matching new password (8+ characters).");
                 return;
               }
-              setPw({ current: "", next: "", confirm: "" });
-              toast("Password form checked. Nexus demo has no password store yet.");
+              const res = await fetch("/api/auth/password", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ currentPassword: pw.current, newPassword: pw.next }),
+              });
+              const data = (await res.json().catch(() => ({}))) as { error?: string };
+              if (res.ok) {
+                setPw({ current: "", next: "", confirm: "" });
+                toast("Password updated");
+              } else {
+                toast(data.error ?? "Could not update the password");
+              }
             }}
           >
             Update Password
           </button>
         </Card>
-        <Card title="Two-Factor Authentication (2FA)">
-          <Toggle
-            label="Enable 2FA"
-            hint={`Method: ${s.twoFactor.method.toUpperCase()}`}
-            checked={s.twoFactor.enabled}
-            onChange={async (v) => {
-              await saveSettings({ twoFactor: { enabled: v, method: v ? (s.twoFactor.method === "none" ? "totp" : s.twoFactor.method) : "none" } });
-              toast(v ? "2FA turned on in settings" : "2FA turned off");
-            }}
-          />
-          <Field label="2FA method">
-            <select
-              value={s.twoFactor.method}
-              onChange={(e) => void saveSettings({ twoFactor: { ...s.twoFactor, method: e.target.value as "totp" | "sms" | "none" } })}
-              className={inputCls}
-            >
-              <option value="none">None</option>
-              <option value="totp">Authenticator app (TOTP)</option>
-              <option value="sms">SMS code</option>
-            </select>
-          </Field>
-          <p className="text-xs text-muted">Login codes are not enforced by the server yet. The setting is saved for the next pass.</p>
-        </Card>
+        <TwoFactorCard />
+        <AccountAuthCard />
       </div>
     );
   }
@@ -1968,4 +1958,180 @@ function CategoryScreen({
   }
 
   return <PageTitle title="Category Settings" />;
+}
+
+
+type AuthMe = {
+  actor: string;
+  session: boolean;
+  user: { id: string; name: string; email: string; totpEnabled: boolean; signedIn: boolean } | null;
+};
+
+function AccountAuthCard() {
+  const { toast, refresh } = useApp();
+  const [info, setInfo] = useState<AuthMe | null>(null);
+  const load = async () => {
+    try {
+      const res = await fetch("/api/auth/me");
+      if (res.ok) setInfo((await res.json()) as AuthMe);
+    } catch {
+      /* ignore */
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+  return (
+    <Card title="Sign in & security">
+      {!info ? (
+        <p className="text-sm text-muted">Checking sign-in…</p>
+      ) : info.session && info.user ? (
+        <>
+          <p className="text-sm text-primary">
+            Signed in as <strong>{info.user.name}</strong> ({info.user.email}).
+          </p>
+          <button
+            type="button"
+            data-testid="logout-button"
+            className={`${btnAlt} mt-3`}
+            onClick={async () => {
+              await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+              toast("Logged out");
+              window.location.href = "/login";
+            }}
+          >
+            Log out
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-primary">
+            You are using the demo user. Sign in with a real account, or create one with an invite code.
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            Seeded demo accounts: zac@nexus.local (You), kai@nexus.local, mira@nexus.local and the other human members, password{" "}
+            <code className="rounded bg-input px-1">nexus-demo</code>.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="go-login"
+              className={btnCls}
+              onClick={() => {
+                window.location.href = "/login";
+              }}
+            >
+              Sign in or create account
+            </button>
+            <button type="button" className={btnAlt} onClick={() => void (load(), refresh())}>
+              Refresh
+            </button>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function TwoFactorCard() {
+  const { boot, refresh, toast } = useApp();
+  const enabled = boot.settings.twoFactor.enabled && boot.settings.twoFactor.method === "totp";
+  const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function callTwoFa(body: Record<string, unknown>): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+    const res = await fetch("/api/auth/2fa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { ok: res.ok, data: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  }
+
+  return (
+    <Card title="Two-Factor Authentication (2FA)">
+      <p className="mb-3 text-sm text-primary">
+        {enabled ? "2FA is on. New sign-ins need a 6-digit code from your authenticator app." : "Add a 6-digit code from an authenticator app (Google Authenticator, Aegis, 1Password) to new sign-ins."}
+      </p>
+      {!enabled && !setup && (
+        <button
+          type="button"
+          className={btnCls}
+          data-testid="twofa-setup"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            const { ok, data } = await callTwoFa({ action: "setup" });
+            setBusy(false);
+            if (ok) {
+              setSetup({ secret: String(data.secret), otpauthUrl: String(data.otpauthUrl) });
+            } else {
+              toast(String(data.error ?? "Could not start 2FA setup"));
+            }
+          }}
+        >
+          Set up authenticator app
+        </button>
+      )}
+      {!enabled && setup && (
+        <div className="space-y-2" data-testid="twofa-setup-box">
+          <p className="text-xs text-muted">Add this secret to your authenticator app (or paste the otpauth link):</p>
+          <code className="block break-all rounded bg-input px-2 py-1.5 text-xs text-primary" data-testid="twofa-secret">{setup.secret}</code>
+          <code className="block break-all rounded bg-input px-2 py-1.5 text-[11px] text-muted">{setup.otpauthUrl}</code>
+          <Field label="6-digit code from the app">
+            <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} placeholder="123456" className={inputCls} />
+          </Field>
+          <button
+            type="button"
+            className={btnCls}
+            data-testid="twofa-enable"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              const { ok, data } = await callTwoFa({ action: "enable", code });
+              setBusy(false);
+              if (ok) {
+                setSetup(null);
+                setCode("");
+                toast("Two-factor login is on");
+                await refresh();
+              } else {
+                toast(String(data.error ?? "Could not enable 2FA"));
+              }
+            }}
+          >
+            Turn on 2FA
+          </button>
+        </div>
+      )}
+      {enabled && (
+        <div className="space-y-2">
+          <Field label="Code from your app (to turn 2FA off)">
+            <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} placeholder="123456" className={inputCls} />
+          </Field>
+          <button
+            type="button"
+            className={btnAlt}
+            data-testid="twofa-disable"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              const { ok, data } = await callTwoFa({ action: "disable", code });
+              setBusy(false);
+              if (ok) {
+                setCode("");
+                toast("Two-factor login is off");
+                await refresh();
+              } else {
+                toast(String(data.error ?? "Could not turn off 2FA"));
+              }
+            }}
+          >
+            Turn off 2FA
+          </button>
+        </div>
+      )}
+    </Card>
+  );
 }

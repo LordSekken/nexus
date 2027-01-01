@@ -268,6 +268,23 @@ export type TypingEntry = {
   until: number;
 };
 
+export type Account = {
+  userId: string;
+  email: string;
+  passwordHash: string;
+  totpSecret?: string;
+  totpEnabled: boolean;
+  createdAt: string;
+  lastLoginAt?: string;
+};
+
+export type Session = {
+  token: string;
+  userId: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
 export type Store = {
   guilds: Guild[];
   categories: Category[];
@@ -288,6 +305,8 @@ export type Store = {
   notifications: Notification[];
   settings: Record<string, UserSettings>;
   commands: SlashCommand[];
+  accounts: Account[];
+  sessions: Session[];
   nextId: number;
 };
 

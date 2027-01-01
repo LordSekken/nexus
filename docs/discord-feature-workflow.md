@@ -6,7 +6,7 @@ features and marks them **done**, **partial** or **missing**. It is updated afte
 Legend: **done** = works in the UI and is enforced on the server. **partial** = some of it works,
 or only the API exists. **missing** = not built yet.
 
-Last updated: batch 7 (WebRTC voice, screen share, push to talk).
+Last updated: batch 8 (real accounts: login, sessions, invite sign-up, TOTP 2FA).
 
 ---
 
@@ -217,7 +217,8 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 | Nested server settings screens | **done** | Overview, Roles → role → Permissions/Colour/Members, Emoji, Stickers, Invites, Moderation, Audit Log, Integrations, Members, Bans, Server Profile, Delete Server. |
 | Nested channel and category settings | **done** | Overview, Permissions, Invites, Webhooks, Delete; category overrides. |
 | Breadcrumbs + back stack | **done** | Keeps your place on desktop and phone. |
-| Real password change / 2FA enforcement | **partial** | Forms validate and save settings, but there is no login/password store yet. |
+| Real password change / 2FA enforcement | **done** | Passwords use scrypt with per-password salt. Login at `/login`; password change needs the current password. Optional TOTP 2FA (RFC 6238, 30 s, ±1 step window) is set up in My Account with any authenticator app and enforced at login. |
+| Sign-in, sign-up with invite code, sessions | **done** | `POST /api/auth/login`, `POST /api/auth/signup` (invite code required), `POST /api/auth/logout`, `GET /api/auth/me`; httpOnly session cookie for 30 days. Seeded demo accounts keep working without signing in (password `nexus-demo`). Cookie is not marked Secure because the app is served over LAN http. |
 | Language translations | **partial** | Language preference is saved; UI text stays English. |
 | Device session management | **partial** | Device list is shown; sign-out is not enforced. |
 | Profile avatar upload, banners | **missing** | Initials avatars with per-member colour. |
@@ -237,8 +238,7 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 
 ## Next pass (highest value first)
 
-1. Auth: login, password hashing, real 2FA; then per-user sessions instead of the demo user.
-2. TURN server for internet voice calls; camera video; Nexus Screen APK on the same signalling.
-3. Bot interaction responses (buttons/menus) on top of the event stream.
-4. Desktop notifications + sounds wired to the notification settings.
-5. Auto-mod, timeouts, reports; server discovery; invite landing page.
+1. TURN server for internet voice calls; camera video; Nexus Screen APK on the same signalling.
+2. Browser notifications + sounds wired to the notification settings.
+3. Auto-mod, timeouts, reports; server discovery; invite landing page.
+4. Bot interaction responses (buttons/menus) on top of the event stream.

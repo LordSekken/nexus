@@ -9,7 +9,8 @@ time with a back button).
 ```
 Settings
 ├── User Settings
-│   ├── My Account            profile, email, status, custom status, password, 2FA
+│   ├── My Account            profile, email, status, custom status, password, 2FA,
+│   │                         sign-in state / Log out / Sign in or create account
 │   ├── Appearance            theme, font scale, cozy/compact messages
 │   ├── Notifications         desktop, mentions only, sounds, unread badge
 │   ├── Voice & Video         input/output device, volumes, noise suppression, echo cancel, input mode

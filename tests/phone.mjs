@@ -216,6 +216,45 @@ async function main() {
   await d.screenshot({ path: path.join(OUT, "desktop-chat.png") });
   await desktop.close();
 
+  // ---------------- Accounts: login page and real session on a phone viewport ----------------
+  const loginCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  });
+  const lp = await loginCtx.newPage();
+  lp.on("pageerror", (e) => errors.push(`login pageerror: ${e.message}`));
+  await lp.goto(URL + "/login", { waitUntil: "domcontentloaded" });
+  await lp.waitForSelector('[data-testid="login-form"]', { timeout: 20000 });
+  await lp.waitForFunction(() => document.querySelector('[data-testid="login-form"]') !== null, null, { timeout: 10000 });
+  await lp.waitForTimeout(1200); // let React hydrate so the form posts with fetch, not a native GET
+  check("phone: login page renders sign-in form with two tabs", (await lp.locator('[role="tab"]').count()) === 2);
+  const loginOverflow = await lp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  check("phone: login page has no horizontal overflow at 390px", loginOverflow);
+  await lp.fill('[data-testid="login-form"] input[autocomplete="username"]', "kai@nexus.local");
+  await lp.fill('[data-testid="login-form"] input[type="password"]', "nexus-demo");
+  await lp.locator('[data-testid="login-form"] button[type="submit"]').click();
+  const gotRoot = await lp
+    .waitForSelector("#nexus-root", { timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  check("phone: signing in lands in the app", gotRoot);
+  const meInfo = await lp.evaluate(() => fetch("/api/auth/me").then((r) => r.json()));
+  check("phone: signing in creates a real session for that account", meInfo.session === true && meInfo.actor === "kai", JSON.stringify(meInfo));
+  await lp.waitForSelector('[data-testid="mobile-bottom-nav"]', { timeout: 15000 });
+  await lp.waitForTimeout(1200); // let the app hydrate before tapping
+  await lp.locator('[data-testid="mobile-tab-channels"]').click();
+  await lp.waitForSelector('[data-testid="user-panel"]:visible', { timeout: 10000 });
+  await lp.locator('[data-testid="user-panel"]:visible [aria-label="User settings"]').click();
+  await lp.waitForSelector('[data-testid="settings-overlay"]', { timeout: 10000 });
+  await lp.locator('[data-testid="settings-overlay"]').getByRole("button", { name: /My Account/ }).first().click();
+  await lp.waitForSelector('[data-testid="logout-button"]', { timeout: 10000 }).catch(() => {});
+  const acctText = await lp.locator('[data-testid="settings-overlay"]').innerText();
+  check("phone: My Account shows the signed-in account and Log out", acctText.includes("Signed in as") && acctText.includes("kai@nexus.local") && acctText.includes("Log out"));
+  await lp.screenshot({ path: path.join(OUT, "phone-account.png") });
+  await loginCtx.close();
+
   // ---------------- Voice + WebRTC: two members in one voice channel ----------------
   // Uses headless fake microphones. Both pages join voice-lounge and must exchange audio.
   const vA = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone"] });

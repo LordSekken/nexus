@@ -1,4 +1,6 @@
+import { demoPasswordHash } from "./crypto";
 import type {
+  Account,
   AuditEntry,
   Ban,
   Bot,
@@ -368,6 +370,16 @@ export function seed(): Store {
     { id: "c6", guildId: "g-nexus", name: "rules", description: "Show the server rules", response: "1. Be cool. 2. No spam. 3. Ask before you ping.", createdBy: "me" },
   ];
 
+  const accounts: Account[] = members
+    .filter((m) => !m.bot)
+    .map((m) => ({
+      userId: m.id,
+      email: m.id === "me" ? defaultSettings().email : `${m.name.toLowerCase()}@nexus.local`,
+      passwordHash: demoPasswordHash(),
+      totpEnabled: false,
+      createdAt: madeAt,
+    }));
+
   return {
     guilds,
     categories,
@@ -388,6 +400,8 @@ export function seed(): Store {
     notifications,
     settings: { me: defaultSettings() },
     commands,
+    accounts,
+    sessions: [],
     nextId: 100,
   };
 }

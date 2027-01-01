@@ -29,6 +29,12 @@ Demo user: `You` (owner of the **Nexus** server, Admin role). Other demo members
 different roles so permission rules can be tried: Kai (Admin), Mira (Mod), Aria (Bot),
 Juno/Theo/Ravi/Nova (Member).
 
+Without signing in, the app uses the demo user. Open `/login` (or My Account → Sign in) to
+sign in with a real session or create an account with an invite code. Seeded accounts:
+`zac@nexus.local` (You), `kai@nexus.local`, `mira@nexus.local`, `juno@nexus.local`,
+`theo@nexus.local`, `ravi@nexus.local`, `nova@nexus.local` — all with password `nexus-demo`.
+Two-factor login (TOTP, any authenticator app) can be turned on in My Account.
+
 ## Features
 
 - **Discord layout**: server rail with icons and unread badges, category list with
@@ -51,6 +57,8 @@ Juno/Theo/Ravi/Nova (Member).
 - **Read state**: unread badges per channel and server, notification inbox, read markers.
 - **Search**: text plus filters for author, channel, content type, pinned.
 - **Friends and DMs**: friend requests (accept/decline/cancel), direct messages, group DMs.
+- **Accounts**: sign-in and sign-up with an invite code, scrypt-hashed passwords, 30-day
+  session cookies, optional TOTP two-factor login, password change, log out.
 - **Roles and permissions**: full role editor, channel and category overwrites with
   inheritance, and server-side enforcement on every API route.
 - **Moderation**: kick, ban, unban, audit log, slowmode.
@@ -76,6 +84,8 @@ Juno/Theo/Ravi/Nova (Member).
 | --- | --- | --- |
 | GET | `/api/bootstrap` | All data for the current user: guilds, channels, roles, unread, settings. |
 | GET | `/api/events` | Server-Sent Events stream (app and bot gateway). |
+| POST | `/api/auth/login`, `/api/auth/signup`, `/api/auth/logout` | Sessions and accounts; `GET /api/auth/me` shows who you are. |
+| POST | `/api/auth/password`, `/api/auth/2fa` | Change password; set up/enable/disable TOTP 2FA. |
 | POST | `/api/files` | Multipart upload (25 MB limit); `GET /api/files/<id>` serves it. |
 | GET/POST | `/api/messages?channelId=<id>` | List or send a message. |
 | PATCH/DELETE | `/api/messages/<id>` | Edit / delete (own, or Manage Messages). |
@@ -101,6 +111,7 @@ Juno/Theo/Ravi/Nova (Member).
 | GET/POST | `/api/notifications` | Notification list, mark read. |
 | GET/PATCH | `/api/settings` | Nested user settings. |
 | POST | `/api/presence` | Online / idle / dnd / offline + custom status. |
+| GET/POST | `/api/voice`, `/api/voice/signal` | Voice room state; WebRTC offer/answer/ICE relay. |
 | GET/POST/DELETE | `/api/commands`, `/api/commands/run` | Slash commands. |
 
 Bots authenticate with `Authorization: Bearer <token>`. Other callers use the demo user
