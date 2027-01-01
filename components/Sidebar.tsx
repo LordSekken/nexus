@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   AtSign,
   Bell,
@@ -31,10 +31,10 @@ type Props = {
 };
 
 export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobile }: Props) {
-  const { boot, selectGuild, openModal, openSettings, openMenu, openProfile, saveSettings, toast } = useApp();
+  const { boot, selectGuild, openModal, openSettings, openMenu, openProfile, saveSettings, toast, voice } = useApp();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [muted, setMuted] = useState(false);
-  const [deafened, setDeafened] = useState(false);
+  const muted = voice.muted;
+  const deafened = voice.deafened;
   const me = boot.members.find((m) => m.id === boot.me);
   const activeChannel = boot.channels.find((c) => c.id === activeChannelId);
   const activeGuild = activeChannel?.guildId ? boot.guilds.find((g) => g.id === activeChannel.guildId) : null;
@@ -55,48 +55,68 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
   const channelRow = (c: Channel, indent = false) => {
     const active = c.id === activeChannelId;
     const unread = boot.unreadByChannel[c.id] ?? 0;
+    const inVoice = c.type === "voice" ? voice.rooms[c.id] ?? [] : [];
     return (
-      <button
-        key={c.id}
-        type="button"
-        onClick={() => onSelectChannel(c.id)}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          openChannelMenu(c, e.clientX, e.clientY);
-        }}
-        aria-current={active ? "page" : undefined}
-        aria-label={`${c.type === "voice" ? "Voice" : c.type === "thread" ? "Thread" : "Text"} channel ${c.name}`}
-        data-channel-id={c.id}
-        className={`group flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[15px] ring-accent ${
-          active ? "bg-selected text-header" : "text-muted hover-row hover:text-primary"
-        } ${indent ? "pl-8" : ""} ${unread > 0 && !active ? "font-medium text-header" : ""}`}
-      >
-        {textIcon(c)}
-        <span className="min-w-0 flex-1 truncate">{c.name}</span>
-        {c.type === "voice" && (
-          <span className="hidden text-[11px] text-muted group-hover:inline">
-            {boot.members.filter((m) => m.online).slice(0, 2).map((m) => m.name).join(", ")}
-          </span>
-        )}
-        {unread > 0 && !active && (
-          <span className="rounded-full bg-[var(--c-dnd)] px-1.5 text-[11px] font-semibold leading-5 text-white tabular-nums">
-            {unread > 99 ? "99+" : unread}
-          </span>
-        )}
-        <span
-          role="button"
-          tabIndex={-1}
-          aria-label={`More options for ${c.name}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-            openChannelMenu(c, rect.left, rect.bottom);
+      <Fragment key={c.id}>
+        <button
+          type="button"
+          onClick={() => onSelectChannel(c.id)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            openChannelMenu(c, e.clientX, e.clientY);
           }}
-          className="hidden rounded p-0.5 text-muted hover:text-primary group-hover:inline"
+          aria-current={active ? "page" : undefined}
+          aria-label={`${c.type === "voice" ? "Voice" : c.type === "thread" ? "Thread" : "Text"} channel ${c.name}`}
+          data-channel-id={c.id}
+          className={`group flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[15px] ring-accent ${
+            active ? "bg-selected text-header" : "text-muted hover-row hover:text-primary"
+          } ${indent ? "pl-8" : ""} ${unread > 0 && !active ? "font-medium text-header" : ""}`}
         >
-          <MoreVertical size={14} />
-        </span>
-      </button>
+          {textIcon(c)}
+          <span className="min-w-0 flex-1 truncate">{c.name}</span>
+          {c.type === "voice" && inVoice.length > 0 && (
+            <span className="rounded-full bg-[var(--c-side)] px-1.5 text-[11px] font-semibold text-muted tabular-nums" aria-label={`${inVoice.length} in voice`}>
+              {inVoice.length}
+            </span>
+          )}
+          {unread > 0 && !active && (
+            <span className="rounded-full bg-[var(--c-dnd)] px-1.5 text-[11px] font-semibold leading-5 text-white tabular-nums">
+              {unread > 99 ? "99+" : unread}
+            </span>
+          )}
+          <span
+            role="button"
+            tabIndex={-1}
+            aria-label={`More options for ${c.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              openChannelMenu(c, rect.left, rect.bottom);
+            }}
+            className="hidden rounded p-0.5 text-muted hover:text-primary group-hover:inline"
+          >
+            <MoreVertical size={14} />
+          </span>
+        </button>
+        {inVoice.map((p) => {
+          const m = boot.members.find((x) => x.id === p.userId);
+          if (!m) return null;
+          return (
+            <button
+              key={`${c.id}-${p.userId}`}
+              type="button"
+              onClick={() => onSelectChannel(c.id)}
+              data-testid={`voice-member-${p.userId}`}
+              className="flex w-full items-center gap-2 rounded py-0.5 pl-8 pr-2 text-left text-[13px] text-muted hover:text-primary ring-accent"
+            >
+              <Avatar name={m.name} color={m.color} size={20} presence={presenceOf(m)} bot={m.bot} />
+              <span className="min-w-0 flex-1 truncate">{m.name}</span>
+              {p.screen && <span className="text-[10px] font-semibold text-[var(--c-online)]">LIVE</span>}
+              {(p.muted || p.deafened) && <MicOff size={13} className="shrink-0 text-[var(--c-dnd)]" />}
+            </button>
+          );
+        })}
+      </Fragment>
     );
   };
 
@@ -367,7 +387,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
         )}
         <button
           type="button"
-          onClick={() => setMuted((v) => !v)}
+          onClick={() => voice.toggleMute()}
           aria-label={muted ? "Unmute microphone" : "Mute microphone"}
           aria-pressed={muted}
           className={`relative rounded p-1.5 ring-accent hover-selected ${muted ? "text-[var(--c-dnd)]" : "text-muted hover:text-primary"}`}
@@ -376,7 +396,7 @@ export default function Sidebar({ activeChannelId, onSelectChannel, onCloseMobil
         </button>
         <button
           type="button"
-          onClick={() => setDeafened((v) => !v)}
+          onClick={() => voice.toggleDeafen()}
           aria-label={deafened ? "Undeafen" : "Deafen"}
           aria-pressed={deafened}
           className={`relative rounded p-1.5 ring-accent hover-selected ${deafened ? "text-[var(--c-dnd)]" : "text-muted hover:text-primary"}`}

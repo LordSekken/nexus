@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AtSign, Hash, Pin, Volume2 } from "@/components/icons";
+import { AtSign, Hash, Pin } from "@/components/icons";
 import { useApp } from "@/components/AppContext";
 import Markdown from "@/components/Markdown";
 import MessageItem from "./MessageItem";
 import MessageInput from "./MessageInput";
+import VoiceRoom from "@/components/VoiceRoom";
 import { dayKey, dayLabel } from "@/lib/client";
 import type { Channel, Member, MessageView } from "@/lib/types";
 
@@ -244,13 +245,7 @@ export default function ChatArea({ channel, embedded, onCloseThread, focusMessag
   );
 
   if (channel.type === "voice" && !embedded) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="chat-area">
-        <Volume2 size={48} className="text-muted" />
-        <h2 className="text-xl font-semibold text-header">{channel.name}</h2>
-        <p className="max-w-sm text-sm text-muted">{channel.topic || "Voice channel"}. Voice calls and screen share are not built yet; this channel shows who is online in the server.</p>
-      </div>
-    );
+    return <VoiceRoom channel={channel} />;
   }
 
   const isDM = channel.guildId === null;

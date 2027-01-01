@@ -15,7 +15,15 @@ async function launch() {
   attempts.push({});
   for (const opts of attempts) {
     try {
-      return await chromium.launch({ headless: true, ...opts });
+      return await chromium.launch({
+        headless: true,
+        args: [
+          "--use-fake-ui-for-media-stream",
+          "--use-fake-device-for-media-stream",
+          "--autoplay-policy=no-user-gesture-required",
+        ],
+        ...opts,
+      });
     } catch (e) {
       // try the next option
     }
@@ -207,6 +215,96 @@ async function main() {
   check("desktop: bottom nav hidden", !(await d.locator('[data-testid="mobile-bottom-nav"]').isVisible().catch(() => false)));
   await d.screenshot({ path: path.join(OUT, "desktop-chat.png") });
   await desktop.close();
+
+  // ---------------- Voice + WebRTC: two members in one voice channel ----------------
+  // Uses headless fake microphones. Both pages join voice-lounge and must exchange audio.
+  const vA = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone"] });
+  const vB = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    permissions: ["microphone"],
+    extraHTTPHeaders: { "x-nexus-user": "kai" },
+  });
+  const pA = await vA.newPage();
+  const pB = await vB.newPage();
+  pA.on("pageerror", (e) => errors.push(`voice A pageerror: ${e.message}`));
+  pB.on("pageerror", (e) => errors.push(`voice B pageerror: ${e.message}`));
+  pA.on("console", (m) => {
+    if (m.type() === "error" && !/WebSocket|WebRTC|ICE/.test(m.text())) errors.push(`voice A console: ${m.text()}`);
+  });
+  pB.on("console", (m) => {
+    if (m.type() === "error" && !/WebSocket|WebRTC|ICE/.test(m.text())) errors.push(`voice B console: ${m.text()}`);
+  });
+  await pA.goto(URL, { waitUntil: "domcontentloaded" });
+  await pA.waitForSelector("#msg-m1", { timeout: 20000 });
+  await pA.locator('[data-channel-id="voice-lounge"]:visible').first().click();
+  await pA.waitForSelector('[data-testid="voice-join"]', { timeout: 10000 });
+  const notJoinedText = await pA.locator('[data-testid="chat-area"]').innerText();
+  check("voice: channel shows Join Voice and the WebRTC note", notJoinedText.includes("Join Voice") && notJoinedText.includes("TURN"));
+  await pA.locator('[data-testid="voice-join"]').click();
+  const joinedA = await pA
+    .waitForSelector('[data-testid="voice-room"]', { timeout: 15000 })
+    .then(() => true)
+    .catch(() => false);
+  check("voice: first member joins and sees their tile and controls", joinedA && (await pA.locator('[data-testid="voice-tile-me"]').isVisible()) && (await pA.locator('[data-testid="voice-leave"]').isVisible()));
+
+  await pB.goto(URL, { waitUntil: "domcontentloaded" });
+  await pB.waitForSelector("#msg-m1", { timeout: 20000 });
+  await pB.locator('[data-channel-id="voice-lounge"]:visible').first().click();
+  await pB.waitForSelector('[data-testid="voice-join"]', { timeout: 10000 });
+  await pB.locator('[data-testid="voice-join"]').click();
+  await pB.waitForSelector('[data-testid="voice-room"]', { timeout: 15000 });
+
+  const rosterOk = await pA
+    .waitForSelector('[data-testid="voice-member-kai"]', { timeout: 12000 })
+    .then(() => true)
+    .catch(() => false);
+  check("voice: second member appears in the sidebar and the room tiles", rosterOk && (await pA.locator('[data-testid="voice-tile-kai"]').isVisible()));
+
+  const audioOnA = await pA
+    .waitForFunction(
+      () => {
+        const a = document.querySelector('audio[data-voice-peer="kai"]');
+        return !!a && !!a.srcObject && a.srcObject.getAudioTracks().length > 0;
+      },
+      null,
+      { timeout: 20000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  check("voice: WebRTC audio arrives from the other member", audioOnA);
+
+  const audioOnB = await pB
+    .waitForFunction(
+      () => {
+        const a = document.querySelector('audio[data-voice-peer="me"]');
+        return !!a && !!a.srcObject && a.srcObject.getAudioTracks().length > 0;
+      },
+      null,
+      { timeout: 20000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  check("voice: the other member receives audio too", audioOnB);
+
+  await pA.locator('[data-testid="voice-mute"]').click();
+  check("voice: mute toggles mic state", (await pA.locator('[data-testid="voice-mute"]').getAttribute("aria-pressed")) === "true");
+  const deafenBtn = await pA.locator('[data-testid="voice-deafen"]').count();
+  if (deafenBtn) await pA.locator('[data-testid="voice-deafen"]').click();
+  check("voice: deafen toggles", deafenBtn > 0 && (await pA.locator('[data-testid="voice-deafen"]').getAttribute("aria-pressed")) === "true");
+  await pA.locator('[data-testid="voice-leave"]').click();
+  const leftOk = await pA
+    .waitForSelector('[data-testid="voice-join"]', { timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  check("voice: leaving returns to the Join Voice screen", leftOk);
+  const kaiGone = await pB
+    .waitForFunction(() => !document.querySelector('audio[data-voice-peer="me"]'), null, { timeout: 8000 })
+    .then(() => true)
+    .catch(() => false);
+  check("voice: the remaining member sees the peer leave", kaiGone);
+  await pB.locator('[data-testid="voice-leave"]').click().catch(() => {});
+  await vA.close();
+  await vB.close();
 
   if (errors.length) {
     console.log("Browser errors:");

@@ -13,6 +13,7 @@ import FriendsModal from "./FriendsModal";
 import ModalHost from "./Modals";
 import SettingsRoot from "./SettingsRoot";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
+import { useVoice } from "./useVoice";
 import type { Bootstrap, Channel, MessageView, UserSettings } from "@/lib/types";
 
 type Props = {
@@ -205,6 +206,13 @@ export default function AppShell({ bootstrap }: Props) {
 
   const openMenu = useCallback((m: { x: number; y: number; items: MenuItem[]; header?: ReactNode }) => setMenu(m), []);
 
+  const voice = useVoice({
+    meId: boot.me,
+    pttMode: boot.settings.voice.inputMode === "push",
+    voiceSettings: boot.settings.voice,
+    onError: toast,
+  });
+
   const canGuild = useCallback(
     (guildId: string | null | undefined, perm: string) => !!guildId && (boot.guildPermissions[guildId] ?? []).includes(perm),
     [boot.guildPermissions],
@@ -313,6 +321,7 @@ export default function AppShell({ bootstrap }: Props) {
     canChannel,
     saveSettings,
     isBotUser: false,
+    voice,
   };
 
   const activeGuild = activeGuildId ? boot.guilds.find((g) => g.id === activeGuildId) : null;

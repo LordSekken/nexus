@@ -101,6 +101,7 @@ export function getStore(): Store {
 export function resetStore(memoryOnly = true): Store {
   g.__nexusStore = seed();
   g.__nexusTyping = [];
+  (globalThis as unknown as { __nexusVoice?: unknown }).__nexusVoice = undefined;
   if (!memoryOnly) persist(g.__nexusStore);
   return g.__nexusStore;
 }

@@ -67,6 +67,8 @@ Juno/Theo/Ravi/Nova (Member).
   inheritance works.
 - [`docs/bot-workflow.md`](docs/bot-workflow.md) — how the bot logs in, what it can do, and
   webhooks.
+- [`docs/voice.md`](docs/voice.md) — how voice and screen share work, and what needs a TURN
+  server for internet calls.
 
 ## API (all JSON)
 

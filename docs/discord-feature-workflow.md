@@ -6,7 +6,7 @@ features and marks them **done**, **partial** or **missing**. It is updated afte
 Legend: **done** = works in the UI and is enforced on the server. **partial** = some of it works,
 or only the API exists. **missing** = not built yet.
 
-Last updated: batch 6 (real file uploads on disk, 25 MB limit, thumbnails).
+Last updated: batch 7 (WebRTC voice, screen share, push to talk).
 
 ---
 
@@ -122,17 +122,20 @@ Last updated: batch 6 (real file uploads on disk, 25 MB limit, thumbnails).
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Voice channels in the sidebar | **partial** | Channels exist and show a placeholder screen with who is online. |
-| Join voice / mute / deafen | **partial** | Mute and deafen buttons in the user panel are local UI state; no audio. |
-| WebRTC voice connection | **missing** | Needs a signalling layer (gateway) and TURN. |
-| Video call / camera | **missing** | — |
-| Screen share | **missing** | The Nexus Screen Android APK streams the phone screen externally; it is not wired into the app. |
+| Voice channels in the sidebar | **done** | Voice channels show who is in them under the channel (avatar, mute icon, LIVE tag for screen share). |
+| Join / leave voice | **done** | Join Voice button on the channel screen, Leave button, members see each other join and leave live. |
+| Mute and deafen | **done** | Real microphone mute and remote audio mute, synced to every member in the room. |
+| Push to talk | **done** | Voice & Video → Input Mode = Push to Talk; hold Space or the Hold to talk button while connected. |
+| WebRTC voice connection | **done** | Peer-to-peer audio mesh over the SSE signalling stream. **No TURN server is configured**, so it works on this machine and the same LAN; calls across the internet need a TURN server (see `docs/voice.md`). |
+| Video call / camera | **missing** | Calls are voice plus screen share video; no camera toggle yet. |
+| Screen share | **done** | Desktop Chrome/Edge only (`getDisplayMedia`): the screen shows as a live video tile to everyone in the voice channel. Phone screen share is not available in the browser. |
+| Nexus Screen APK integration | **missing** | The Android app still streams separately; it is not wired into this signalling yet. |
 
 ## 11. Screenshots / screen share
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Screen share inside a call | **missing** | Not built. |
+| Screen share inside a call | **done** | Desktop browser screen share shown as a live tile in the voice room (no audio from the shared screen). |
 | Screenshot capture button / annotate | **missing** | — |
 | Nexus Screen APK integration | **missing** | Separate Android app; no signalling server in Nexus yet. |
 
@@ -235,7 +238,7 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 ## Next pass (highest value first)
 
 1. Auth: login, password hashing, real 2FA; then per-user sessions instead of the demo user.
-2. Voice + screen share signalling so Nexus Screen and calls work in-app.
+2. TURN server for internet voice calls; camera video; Nexus Screen APK on the same signalling.
 3. Bot interaction responses (buttons/menus) on top of the event stream.
 4. Desktop notifications + sounds wired to the notification settings.
 5. Auto-mod, timeouts, reports; server discovery; invite landing page.

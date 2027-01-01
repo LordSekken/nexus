@@ -241,6 +241,26 @@ export function Phone(p: IconProps) {
     </Svg>
   );
 }
+export function PhoneOff(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67" />
+      <path d="M5.64 9.93a2 2 0 0 1-.39.53L3.98 11.73a19.5 19.5 0 0 1-1.91-3.73 19.79 19.79 0 0 1-1.07-3.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81" />
+      <line x1="2" y1="2" x2="22" y2="22" />
+    </Svg>
+  );
+}
+export function ScreenShare(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <rect x="2" y="4" width="20" height="13" rx="2" />
+      <path d="M8 21h8" />
+      <path d="M12 17v4" />
+      <path d="m9 10 3-3 3 3" />
+      <path d="M12 7v6" />
+    </Svg>
+  );
+}
 export function Video(p: IconProps) {
   return (
     <Svg {...p}>

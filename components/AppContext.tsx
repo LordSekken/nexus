@@ -3,6 +3,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Bootstrap, UserSettings } from "@/lib/types";
 import type { MenuItem } from "./ContextMenu";
+import type { VoiceApi } from "./useVoice";
 
 export type SettingsScreen =
   | { kind: "user"; section: string }
@@ -36,6 +37,7 @@ export type AppCtxValue = {
   canChannel: (channelId: string, perm: string) => boolean;
   saveSettings: (patch: Partial<UserSettings>) => Promise<void>;
   isBotUser: boolean;
+  voice: VoiceApi;
 };
 
 export const AppCtx = createContext<AppCtxValue | null>(null);
