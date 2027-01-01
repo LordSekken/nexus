@@ -1598,15 +1598,78 @@ export function addAudit(s: Store, guildId: string, actorId: string, action: str
   return entry;
 }
 
-export function getAuditLog(guildId: string, actorId = ME, limit = 50): AuditEntry[] {
+export type AuditFilters = { action?: string; actor?: string; from?: string; to?: string };
+
+function auditRange(filters: AuditFilters): { fromMs: number | null; toMs: number | null } {
+  const parse = (v: string | undefined, endOfDay: boolean): number | null => {
+    const raw = (v ?? "").trim();
+    if (!raw) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      const ms = Date.parse(`${raw}T00:00:00`);
+      if (!Number.isFinite(ms)) return null;
+      return endOfDay ? ms + 24 * 3600 * 1000 - 1 : ms;
+    }
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : null;
+  };
+  return { fromMs: parse(filters.from, false), toMs: parse(filters.to, true) };
+}
+
+function auditFiltered(guildId: string, actorId: string): Array<{ entry: AuditEntry; index: number }> {
   const s = getStore();
   requireGuildPerm(s, guildId, actorId, "VIEW_AUDIT_LOG");
   return s.auditLog
     .map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => entry.guildId === guildId)
-    .sort((a, b) => b.entry.ts.localeCompare(a.entry.ts) || b.index - a.index)
-    .slice(0, limit)
+    .sort((a, b) => b.entry.ts.localeCompare(a.entry.ts) || b.index - a.index);
+}
+
+/** Audit log with optional filters: action type, user (member id) and date range (yyyy-mm-dd or ISO). */
+export function getAuditLog(guildId: string, actorId = ME, limit = 50, filters: AuditFilters = {}): AuditEntry[] {
+  const { fromMs, toMs } = auditRange(filters);
+  const action = (filters.action ?? "").trim().toUpperCase();
+  const actor = (filters.actor ?? "").trim();
+  return auditFiltered(guildId, actorId)
+    .filter(({ entry }) => {
+      if (action && entry.action !== action) return false;
+      if (actor && entry.actorId !== actor) return false;
+      const ts = Date.parse(entry.ts);
+      if (fromMs !== null && ts < fromMs) return false;
+      if (toMs !== null && ts > toMs) return false;
+      return true;
+    })
+    .slice(0, Math.max(0, limit))
     .map(({ entry }) => entry);
+}
+
+/** Distinct action types present in a server's audit log (for the filter dropdown). */
+export function getAuditActions(guildId: string, actorId = ME): string[] {
+  return [...new Set(auditFiltered(guildId, actorId).map(({ entry }) => entry.action))].sort();
+}
+
+function csvCell(value: string): string {
+  const v = value ?? "";
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+/** CSV export of the filtered audit log. */
+export function auditLogCsv(guildId: string, actorId = ME, filters: AuditFilters = {}): { filename: string; csv: string } {
+  const s = getStore();
+  const entries = getAuditLog(guildId, actorId, 100000, filters);
+  const guild = s.guilds.find((g) => g.id === guildId);
+  const header = ["id", "timestamp", "actor_id", "actor_name", "action", "target", "detail"];
+  const rows = entries.map((e) => [
+    e.id,
+    e.ts,
+    e.actorId,
+    getMember(s, e.actorId)?.name ?? e.actorId,
+    e.action,
+    e.target,
+    e.detail ?? "",
+  ]);
+  const csv = [header, ...rows].map((r) => r.map((c) => csvCell(String(c))).join(",")).join("\r\n") + "\r\n";
+  const slug = (guild?.name ?? "server").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "server";
+  return { filename: `audit-log-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, csv };
 }
 
 /* ------------------------------------------------------------------ */

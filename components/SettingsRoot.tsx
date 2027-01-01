@@ -741,6 +741,13 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
   const roles = boot.roles.filter((r) => r.guildId === guildId);
   const channels = boot.channels.filter((c) => c.guildId === guildId);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [auditActions, setAuditActions] = useState<string[]>([]);
+  const [auditFilters, setAuditFilters] = useState<{ action: string; actor: string; from: string; to: string }>({
+    action: "",
+    actor: "",
+    from: "",
+    to: "",
+  });
   const [bans, setBans] = useState<Ban[] | null>(null);
   const [invites, setInvites] = useState<Invite[] | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -780,6 +787,27 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
         .catch(() => setInvites([]));
     }
   }, [guildId, screen.section, toast]);
+
+  // Audit log reload when a filter changes (action, user, date range)
+  useEffect(() => {
+    if (screen.section !== "audit-log") return;
+    const qs = new URLSearchParams();
+    if (auditFilters.action) qs.set("action", auditFilters.action);
+    if (auditFilters.actor) qs.set("actor", auditFilters.actor);
+    if (auditFilters.from) qs.set("from", auditFilters.from);
+    if (auditFilters.to) qs.set("to", auditFilters.to);
+    fetch(`/api/guilds/${guildId}/audit-log?${qs.toString()}`)
+      .then((r) => r.json())
+      .then((d: { entries?: AuditEntry[]; actions?: string[] }) => {
+        if (d.entries) {
+          setAudit(d.entries);
+          setAuditActions(d.actions ?? []);
+        } else {
+          setAudit([]);
+        }
+      })
+      .catch(() => setAudit([]));
+  }, [guildId, screen.section, auditFilters]);
 
   if (!guild) return <PageTitle title="Server not found" />;
 
@@ -1236,10 +1264,90 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
   }
 
   if (screen.section === "audit-log") {
+    const csvQs = new URLSearchParams({ format: "csv" });
+    if (auditFilters.action) csvQs.set("action", auditFilters.action);
+    if (auditFilters.actor) csvQs.set("actor", auditFilters.actor);
+    if (auditFilters.from) csvQs.set("from", auditFilters.from);
+    if (auditFilters.to) csvQs.set("to", auditFilters.to);
+    const csvUrl = `/api/guilds/${guildId}/audit-log?${csvQs.toString()}`;
     return (
       <div>
         <div data-testid="audit-log-screen">
         <PageTitle title="Audit Log" desc="Who did what in this server." />
+        <Card title="Filters">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-muted">
+              <span className="block">Action</span>
+              <select
+                data-testid="audit-filter-action"
+                aria-label="Filter by action"
+                value={auditFilters.action}
+                onChange={(e) => setAuditFilters({ ...auditFilters, action: e.target.value })}
+                className={`${inputCls} w-48`}
+              >
+                <option value="">All actions</option>
+                {auditActions.map((a) => (
+                  <option key={a} value={a}>
+                    {a.toLowerCase().replace(/_/g, " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-muted">
+              <span className="block">User</span>
+              <select
+                data-testid="audit-filter-user"
+                aria-label="Filter by user"
+                value={auditFilters.actor}
+                onChange={(e) => setAuditFilters({ ...auditFilters, actor: e.target.value })}
+                className={`${inputCls} w-40`}
+              >
+                <option value="">All users</option>
+                {boot.members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-muted">
+              <span className="block">From</span>
+              <input
+                type="date"
+                data-testid="audit-filter-from"
+                aria-label="Filter from date"
+                value={auditFilters.from}
+                onChange={(e) => setAuditFilters({ ...auditFilters, from: e.target.value })}
+                className={`${inputCls} w-40`}
+              />
+            </label>
+            <label className="text-xs text-muted">
+              <span className="block">To</span>
+              <input
+                type="date"
+                data-testid="audit-filter-to"
+                aria-label="Filter to date"
+                value={auditFilters.to}
+                onChange={(e) => setAuditFilters({ ...auditFilters, to: e.target.value })}
+                className={`${inputCls} w-40`}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="audit-filter-clear"
+              className={btnAlt}
+              onClick={() => setAuditFilters({ action: "", actor: "", from: "", to: "" })}
+            >
+              Clear
+            </button>
+            <a href={csvUrl} download data-testid="audit-export" className={btnAlt}>
+              Export CSV
+            </a>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            {audit === null ? "Loading…" : `${audit.length} entr${audit.length === 1 ? "y" : "ies"} shown. Export uses the same filters.`}
+          </p>
+        </Card>
         <Card>
           {audit === null && <p className="text-sm text-muted">Loading…</p>}
           {audit?.length === 0 && <p className="text-sm text-muted">No entries (or you do not have View Audit Log).</p>}
