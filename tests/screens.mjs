@@ -472,7 +472,7 @@ async function main() {
     await shot(page, `${label}-member-permissions`);
     check(
       `screens ${label}: member profile shows every permission with role-inherited, allow and deny states`,
-      permText.includes("Member permissions") && permText.includes("Send Messages") && permText.includes("Administrator") && permRows >= 20 && (permText.includes("From role") || permText.includes("Not from role")),
+      permText.toLowerCase().includes("member permissions") && permText.includes("Send Messages") && permText.includes("Administrator") && permRows >= 25 && (permText.toLowerCase().includes("from role") || permText.toLowerCase().includes("not from role")),
       `rows=${permRows} ${permText.replace(/\s+/g, " ").slice(0, 70)}`,
     );
     const effBefore = (await hasText(page, "member-perm-effective-SEND_MESSAGES")).trim();
