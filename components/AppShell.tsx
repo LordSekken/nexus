@@ -14,7 +14,8 @@ import ModalHost from "./Modals";
 import SettingsRoot from "./SettingsRoot";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import { useVoice } from "./useVoice";
-import type { Bootstrap, Channel, MessageView, UserSettings } from "@/lib/types";
+import { playPing, showDesktopNotification, updateUnreadTitle } from "./notify";
+import type { Bootstrap, Channel, MessageView, Notification as NexusNotification, UserSettings } from "@/lib/types";
 
 type Props = {
   bootstrap: Bootstrap;
@@ -90,13 +91,27 @@ export default function AppShell({ bootstrap }: Props) {
     }
     es.addEventListener("ready", () => void refresh());
     es.addEventListener("nexus", (e) => {
-      let ev: { type?: string; channelId?: string | null };
+      let ev: { type?: string; channelId?: string | null; data?: unknown };
       try {
         ev = JSON.parse((e as MessageEvent).data);
       } catch {
         return;
       }
       if (!ev || typeof ev.type !== "string") return;
+      if (ev.type === "notification") {
+        const n = ev.data as NexusNotification | undefined;
+        if (n && typeof n.kind === "string") {
+          const ns = bootRef.current.settings.notifications;
+          if (n.kind === "dm") {
+            if (ns.dmSounds) playPing("dm");
+          } else if (ns.messageSounds) {
+            if (!ns.mentionsOnly || n.kind === "mention" || n.kind === "reply") playPing(n.kind);
+          }
+          if (ns.desktop) showDesktopNotification(n);
+        }
+        queueRefresh();
+        return;
+      }
       if (ev.type.startsWith("message.") || ev.type === "typing") {
         if (ev.channelId) window.dispatchEvent(new CustomEvent("nexus:channel-event", { detail: ev }));
         if (ev.type !== "typing" && ev.type !== "message.pin") queueRefresh();
@@ -112,6 +127,15 @@ export default function AppShell({ bootstrap }: Props) {
       }
     };
   }, [refresh, queueRefresh]);
+
+  // Unread badge in the tab title (Notifications → Unread badge).
+  const unreadTotal = useMemo(
+    () => Object.values(boot.unreadByChannel ?? {}).reduce((a, b) => a + b, 0),
+    [boot.unreadByChannel],
+  );
+  useEffect(() => {
+    updateUnreadTitle(unreadTotal, boot.settings.notifications.unreadBadge);
+  }, [unreadTotal, boot.settings.notifications.unreadBadge]);
 
   // Keyboard shortcuts + custom events
   useEffect(() => {
@@ -442,6 +466,14 @@ export default function AppShell({ bootstrap }: Props) {
                     ))}
                   <button type="button" onClick={() => { setServerDrawer(false); setModal({ kind: "create-server" }); }} className="mt-2 rounded bg-input px-2 py-2 text-sm text-[var(--c-online)]">
                     + Add a Server
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="drawer-discover"
+                    onClick={() => { setServerDrawer(false); setModal({ kind: "discover" }); }}
+                    className="mt-1 rounded bg-input px-2 py-2 text-sm text-primary"
+                  >
+                    Explore Public Servers
                   </button>
                   <button type="button" onClick={() => setServerDrawer(false)} className="mt-auto rounded bg-input px-2 py-2 text-sm text-primary">
                     Close

@@ -12,7 +12,8 @@ Settings
 │   ├── My Account            profile, email, status, custom status, password, 2FA,
 │   │                         sign-in state / Log out / Sign in or create account
 │   ├── Appearance            theme, font scale, cozy/compact messages
-│   ├── Notifications         desktop, mentions only, sounds, unread badge
+│   ├── Notifications         desktop, mentions only, sounds, unread badge, browser permission,
+│   │                         test sound
 │   ├── Voice & Video         input/output device, volumes, noise suppression, echo cancel, input mode
 │   ├── Privacy & Safety      DMs from members, read receipts, typing indicator, friend requests
 │   ├── Devices               signed-in devices, sign out

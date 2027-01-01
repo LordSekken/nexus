@@ -19,6 +19,7 @@ export type ModalState =
   | { kind: "invite"; guildId: string; channelId?: string }
   | { kind: "profile"; memberId: string; guildId?: string | null }
   | { kind: "create-group-dm" }
+  | { kind: "discover" }
   | null;
 
 export type AppCtxValue = {

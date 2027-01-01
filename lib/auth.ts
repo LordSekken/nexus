@@ -135,6 +135,11 @@ export function login(
     }
   }
   account.lastLoginAt = new Date().toISOString();
+  const settings = getSettings(s, account.userId);
+  if (settings.email !== account.email) {
+    settings.email = account.email;
+    save(s);
+  }
   const session = createSession(s, account.userId);
   return { userId: account.userId, token: session.token, user: publicUser(s, account.userId, true)! };
 }

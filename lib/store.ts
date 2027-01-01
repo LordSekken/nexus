@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   Attachment,
+  AutoModConfig,
   AuditEntry,
   Ban,
   Bot,
@@ -17,6 +18,7 @@ import type {
   Message,
   MessageView,
   Notification,
+  Timeout,
   PermissionOverwrite,
   Presence,
   ReadState,
@@ -115,6 +117,155 @@ function migrateAuth(s: Store): void {
     }
   }
   if (!Array.isArray(s.sessions)) s.sessions = [];
+  if (!s.automod || typeof s.automod !== "object") s.automod = {};
+  if (!Array.isArray(s.timeouts)) s.timeouts = [];
+  for (const guild of s.guilds) {
+    if (!s.automod[guild.id]) s.automod[guild.id] = defaultAutoMod();
+  }
+}
+
+export function defaultAutoMod(): AutoModConfig {
+  return { enabled: false, blockedWords: [], mentionLimit: 0, inviteLinks: false, spamWindowSec: 10, spamLimit: 0 };
+}
+
+export function getAutoMod(s: Store, guildId: string): AutoModConfig {
+  s.automod ??= {};
+  s.automod[guildId] ??= defaultAutoMod();
+  return s.automod[guildId];
+}
+
+export function setAutoMod(guildId: string, patch: Partial<AutoModConfig>, actorId = ME): AutoModConfig {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
+  const cur = getAutoMod(s, guildId);
+  const next: AutoModConfig = { ...cur };
+  if (typeof patch.enabled === "boolean") next.enabled = patch.enabled;
+  if (typeof patch.inviteLinks === "boolean") next.inviteLinks = patch.inviteLinks;
+  if (patch.blockedWords !== undefined) {
+    if (!Array.isArray(patch.blockedWords)) throw new ApiError(400, "blockedWords must be a list");
+    next.blockedWords = [...new Set(
+      patch.blockedWords
+        .filter((w): w is string => typeof w === "string")
+        .map((w) => w.trim().toLowerCase().slice(0, 40))
+        .filter(Boolean),
+    )].slice(0, 100);
+  }
+  if (patch.mentionLimit !== undefined) {
+    const n = Number(patch.mentionLimit);
+    if (!Number.isFinite(n) || n < 0 || n > 50) throw new ApiError(400, "mentionLimit must be between 0 and 50 (0 = off)");
+    next.mentionLimit = Math.floor(n);
+  }
+  if (patch.spamLimit !== undefined) {
+    const n = Number(patch.spamLimit);
+    if (!Number.isFinite(n) || n < 0 || n > 100) throw new ApiError(400, "spamLimit must be between 0 and 100 (0 = off)");
+    next.spamLimit = Math.floor(n);
+  }
+  if (patch.spamWindowSec !== undefined) {
+    const n = Number(patch.spamWindowSec);
+    if (!Number.isFinite(n) || n < 1 || n > 300) throw new ApiError(400, "spamWindowSec must be between 1 and 300");
+    next.spamWindowSec = Math.floor(n);
+  }
+  s.automod[guildId] = next;
+  addAudit(s, guildId, actorId, "AUTOMOD_UPDATE", "AutoMod", next.enabled ? `On · ${next.blockedWords.length} blocked word(s)` : "Off");
+  persist(s);
+  publish({ type: "guild.update", guildId });
+  return next;
+}
+
+/** Check a new message against the guild's AutoMod rules. Throws ApiError(403/429) when blocked. */
+export function runAutoMod(s: Store, ch: Channel, authorId: string, text: string): void {
+  if (!ch.guildId) return;
+  const cfg = getAutoMod(s, ch.guildId);
+  if (!cfg.enabled) return;
+  const lower = text.toLowerCase();
+  for (const word of cfg.blockedWords) {
+    if (word && lower.includes(word)) throw new ApiError(403, `Message blocked by AutoMod: contains a blocked word ("${word}")`);
+  }
+  if (cfg.inviteLinks && /(discord\.gg\/|discord\.com\/invite\/|\/invite\/[a-z0-9_-]+)/i.test(text)) {
+    throw new ApiError(403, "Message blocked by AutoMod: invite links are not allowed here");
+  }
+  if (cfg.mentionLimit > 0) {
+    const mentions = parseMentions(s, text);
+    if (mentions.length > cfg.mentionLimit) {
+      throw new ApiError(403, `Message blocked by AutoMod: too many mentions (limit ${cfg.mentionLimit})`);
+    }
+  }
+  if (cfg.spamLimit > 0) {
+    const since = Date.now() - Math.max(1, cfg.spamWindowSec) * 1000;
+    const recent = s.messages.filter(
+      (m) => m.channelId === ch.id && m.authorId === authorId && new Date(m.ts).getTime() >= since,
+    ).length;
+    if (recent >= cfg.spamLimit) {
+      throw new ApiError(429, "Message blocked by AutoMod: you are sending messages too fast");
+    }
+  }
+}
+
+export function getActiveTimeout(s: Store, guildId: string, memberId: string): Timeout | undefined {
+  const now = new Date().toISOString();
+  return (s.timeouts ?? []).find((t) => t.guildId === guildId && t.memberId === memberId && t.until > now);
+}
+
+export function requireNotTimedOut(s: Store, guildId: string, memberId: string): void {
+  const t = getActiveTimeout(s, guildId, memberId);
+  if (t) {
+    throw new ApiError(
+      403,
+      `You are timed out until ${new Date(t.until).toLocaleString()}${t.reason ? ` (${t.reason})` : ""}`,
+    );
+  }
+}
+
+export function timeoutMember(
+  guildId: string,
+  memberId: string,
+  minutes: number,
+  reason = "",
+  actorId = ME,
+): Timeout {
+  const s = getStore();
+  const guild = requireGuildPerm(s, guildId, actorId, "MODERATE_MEMBERS");
+  const target = getMember(s, memberId);
+  if (!target) throw new ApiError(404, "Member not found");
+  if (memberId === guild.ownerId) throw new ApiError(403, "You cannot time out the server owner");
+  if (memberId === actorId) throw new ApiError(400, "You cannot time out yourself");
+  const actorIsAdmin = guildPermission(s, guildId, actorId, "ADMINISTRATOR");
+  if (guildPermission(s, guildId, memberId, "ADMINISTRATOR") && !actorIsAdmin) {
+    throw new ApiError(403, "You cannot time out an administrator");
+  }
+  const mins = Number(minutes);
+  if (!Number.isFinite(mins) || mins < 1 || mins > 40320) throw new ApiError(400, "Timeout minutes must be between 1 and 40320 (28 days)");
+  const t: Timeout = {
+    guildId,
+    memberId,
+    until: new Date(Date.now() + Math.floor(mins) * 60_000).toISOString(),
+    by: actorId,
+    reason: (reason ?? "").slice(0, 200),
+  };
+  s.timeouts = (s.timeouts ?? []).filter((x) => !(x.guildId === guildId && x.memberId === memberId));
+  s.timeouts.push(t);
+  addAudit(s, guildId, actorId, "TIMEOUT_MEMBER", target.name, `${Math.floor(mins)} min${t.reason ? ` · ${t.reason}` : ""}`);
+  persist(s);
+  publish({ type: "member.update", guildId });
+  return t;
+}
+
+export function removeTimeout(guildId: string, memberId: string, actorId = ME): void {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MODERATE_MEMBERS");
+  const t = s.timeouts.find((x) => x.guildId === guildId && x.memberId === memberId);
+  if (!t) throw new ApiError(404, "No timeout for that member");
+  s.timeouts = s.timeouts.filter((x) => x !== t);
+  addAudit(s, guildId, actorId, "TIMEOUT_REMOVE", getMember(s, memberId)?.name ?? memberId);
+  persist(s);
+  publish({ type: "member.update", guildId });
+}
+
+export function listTimeouts(guildId: string, actorId = ME): Timeout[] {
+  const s = getStore();
+  requireGuildPerm(s, guildId, actorId, "MODERATE_MEMBERS");
+  const now = new Date().toISOString();
+  return (s.timeouts ?? []).filter((t) => t.guildId === guildId && t.until > now).sort((a, b) => a.until.localeCompare(b.until));
 }
 
 /** Test helper: drop the in-memory store and start from a fresh seed (memory only). */
@@ -377,6 +528,8 @@ export function getBootstrap(viewerId = ME) {
     notifications: s.notifications.filter((n) => n.userId === userId),
     settings,
     commands: s.commands,
+    automod: s.automod ?? {},
+    timeouts: (s.timeouts ?? []).filter((t) => t.until > new Date().toISOString()),
     unreadByChannel: getUnreadMap(s, userId),
     myGuildIds: s.guilds.filter((g0) => isGuildMember(s, g0.id, userId)).map((g0) => g0.id),
     guildPermissions,
@@ -421,6 +574,10 @@ export function addMessage(input: AddMessageInput): Message {
     requireChannelPerm(s, input.channelId, input.authorId, "SEND_MESSAGES");
   }
   const text = (input.text ?? "").trim().slice(0, 4000);
+  if (!input.trusted && ch.guildId) {
+    requireNotTimedOut(s, ch.guildId, input.authorId);
+    runAutoMod(s, ch, input.authorId, text);
+  }
   const attachments = normalizeAttachments(input.attachments);
   if (!text && attachments.length === 0) throw new ApiError(400, "Message text or an attachment is required");
   if (attachments.length > 0 && !input.trusted) {
@@ -557,8 +714,10 @@ export function toggleReaction(messageId: string, emoji: string, userId = ME): M
   const msg = s.messages.find((m) => m.id === messageId);
   if (!msg) throw new ApiError(404, "Message not found");
   const ch = requireChannel(s, msg.channelId);
-  if (ch.guildId) requireChannelPerm(s, ch.id, userId, "ADD_REACTIONS");
-  else if (!canAccessChannel(s, userId, ch.id)) throw new ApiError(403, "You cannot view this channel");
+  if (ch.guildId) {
+    requireChannelPerm(s, ch.id, userId, "ADD_REACTIONS");
+    requireNotTimedOut(s, ch.guildId, userId);
+  } else if (!canAccessChannel(s, userId, ch.id)) throw new ApiError(403, "You cannot view this channel");
   const clean = emoji.slice(0, 32);
   const r = msg.reactions.find((x) => x.emoji === clean);
   if (!r) {
@@ -714,7 +873,11 @@ export function createGuild(input: { name: string; ownerId?: string; icon?: stri
   return guild;
 }
 
-export function updateGuild(guildId: string, patch: Partial<Pick<Guild, "name" | "icon" | "description" | "color">>, actorId = ME): Guild {
+export function updateGuild(
+  guildId: string,
+  patch: Partial<Pick<Guild, "name" | "icon" | "description" | "color" | "discoverable" | "tags">>,
+  actorId = ME,
+): Guild {
   const s = getStore();
   const guild = requireGuildPerm(s, guildId, actorId, "MANAGE_GUILD");
   if (patch.name !== undefined) {
@@ -725,6 +888,12 @@ export function updateGuild(guildId: string, patch: Partial<Pick<Guild, "name" |
   if (patch.icon !== undefined) guild.icon = (patch.icon ?? "").slice(0, 4) || null;
   if (patch.description !== undefined) guild.description = patch.description.slice(0, 200);
   if (patch.color !== undefined) guild.color = patch.color.slice(0, 20);
+  if (patch.discoverable !== undefined) guild.discoverable = !!patch.discoverable;
+  if (patch.tags !== undefined) {
+    guild.tags = Array.isArray(patch.tags)
+      ? [...new Set(patch.tags.filter((t): t is string => typeof t === "string").map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10)
+      : [];
+  }
   addAudit(s, guildId, actorId, "GUILD_UPDATE", guild.name);
   persist(s);
   publish({ type: "guild.update", guildId });
@@ -1768,6 +1937,64 @@ export function updateSettings(userId: string, patch: Partial<UserSettings>): Us
     if (m) publish({ type: "presence", data: { member: m } });
   }
   return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Server Discovery                                                    */
+/* ------------------------------------------------------------------ */
+
+export type DiscoveryGuild = {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string;
+  description: string;
+  tags: string[];
+  memberCount: number;
+  joined: boolean;
+};
+
+export function listDiscoverable(viewerId = ME, q = "", tag = ""): DiscoveryGuild[] {
+  const s = getStore();
+  const needle = q.trim().toLowerCase();
+  const tagNeedle = tag.trim().toLowerCase();
+  return s.guilds
+    .filter((g) => g.discoverable)
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      icon: g.icon,
+      color: g.color,
+      description: g.description,
+      tags: g.tags ?? [],
+      memberCount: s.roles.find((r) => r.id === g.id)?.memberIds.length ?? 0,
+      joined: isGuildMember(s, g.id, viewerId),
+    }))
+    .filter((g) => (needle ? `${g.name} ${g.description} ${g.tags.join(" ")}`.toLowerCase().includes(needle) : true))
+    .filter((g) => (tagNeedle ? g.tags.includes(tagNeedle) : true))
+    .sort((a, b) => b.memberCount - a.memberCount || a.name.localeCompare(b.name));
+}
+
+export function joinDiscoverable(guildId: string, memberId = ME): { guild: Guild; channel: Channel | null } {
+  const s = getStore();
+  const guild = requireGuild(s, guildId);
+  if (!guild.discoverable) throw new ApiError(403, "This server is not listed in Server Discovery");
+  if (!getMember(s, memberId)) throw new ApiError(404, "Member not found");
+  if (s.bans.some((b) => b.guildId === guildId && b.memberId === memberId)) {
+    throw new ApiError(403, "You are banned from this server");
+  }
+  if (!isGuildMember(s, guildId, memberId)) {
+    const everyone = s.roles.find((r) => r.id === guildId);
+    if (everyone) everyone.memberIds = [...new Set([...everyone.memberIds, memberId])];
+    addAudit(s, guildId, memberId, "MEMBER_JOIN", getMember(s, memberId)?.name ?? memberId, "via Server Discovery");
+    persist(s);
+    publish({ type: "guild.update", guildId });
+  }
+  const first =
+    s.channels.find((c) => c.guildId === guildId && c.type === "text" && !c.categoryId && canAccessChannel(s, memberId, c.id)) ??
+    s.channels.find((c) => c.guildId === guildId && c.type === "text" && canAccessChannel(s, memberId, c.id)) ??
+    null;
+  return { guild, channel: first };
 }
 
 /* ------------------------------------------------------------------ */

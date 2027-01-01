@@ -6,7 +6,7 @@ features and marks them **done**, **partial** or **missing**. It is updated afte
 Legend: **done** = works in the UI and is enforced on the server. **partial** = some of it works,
 or only the API exists. **missing** = not built yet.
 
-Last updated: batch 8 (real accounts: login, sessions, invite sign-up, TOTP 2FA).
+Last updated: batch 9 (browser notifications + sounds, AutoMod, timeouts, Server Discovery, invite landing page).
 
 ---
 
@@ -22,7 +22,7 @@ Last updated: batch 8 (real accounts: login, sessions, invite sign-up, TOTP 2FA)
 | Channel topic, slowmode | **done** | Shown in the header; slowmode enforced on send for members without Manage Messages. |
 | Channel sidebar (Discord dark colours, spacing) | **done** | Discord palette `#1e1f22 / #2b2d31 / #313338`, selected rows, unread pills. |
 | Threads shown under their channel | **done** | Indented rows with thread icon. |
-| Server discovery / explore public servers | **missing** | No directory, no public listing. |
+| Server discovery / explore public servers | **done** | `GET /api/discover` lists servers whose owner turned on "List in Server Discovery" (Server Profile) with search and tags; Explore Servers button in the server rail and the phone server drawer; `POST /api/discover/<id>/join` joins and respects bans. |
 | Server templates | **missing** | — |
 
 ## 2. DMs and group DMs
@@ -95,7 +95,7 @@ Last updated: batch 8 (real accounts: login, sessions, invite sign-up, TOTP 2FA)
 | Create invites with max uses and expiry | **done** | Invite modal and Server Settings → Invites. |
 | Invite list, copy code, delete | **done** | Server Settings → Invites; per-channel invite list. |
 | Use an invite to join | **done** | `POST /api/invites/<code>` adds the member, respects bans and limits. |
-| Public invite landing page (`/invite/<code>`) | **partial** | API resolves the invite; there is no dedicated web page or join-by-code UI box. |
+| Public invite landing page (`/invite/<code>`) | **done** | `app/invite/[code]/page.tsx` shows the server, the channel and a Join button; invalid or expired invites show an error state. Invite modal now copies the full `/invite/<code>` link. |
 | Vanity URL | **missing** | — |
 
 ## 8. Friends
@@ -145,9 +145,10 @@ Last updated: batch 8 (real accounts: login, sessions, invite sign-up, TOTP 2FA)
 | --- | --- | --- |
 | Notification inbox (mentions, DMs, replies) | **done** | Bell in the header, unread count, click to jump, mark all read. |
 | Unread badges and read state | **done** | Per channel and per server; read state saved per user. |
+| Unread badge in the tab title | **done** | When Unread badge is on, the tab title shows the total unread count, e.g. "(3) Nexus". |
 | Notification settings | **done** | Desktop, mentions only, message sounds, DM sounds, unread badge toggles. |
-| Desktop / browser push notifications | **missing** | Settings are saved, but nothing fires a browser Notification yet. |
-| Notification sounds | **missing** | Settings exist; no audio playback yet. |
+| Desktop / browser push notifications | **done** | When the Desktop notifications switch is on and the browser permission is granted (Enable button in Notifications settings), each mention, reply or DM event on the SSE stream shows a browser Notification; clicking it focuses Nexus and jumps to the message. Web Push while the app is closed is not included. |
+| Notification sounds | **done** | WebAudio chime on the same events: Message sounds for mentions/replies, Direct message sounds for DMs, with a Play test sound button. Browsers block audio until the first click on the page. |
 | Per-channel mute / notification overrides | **missing** | — |
 
 ## 13. Search
@@ -198,16 +199,16 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 | Delete and pin other people's messages | **done** | Manage Messages / Pin Messages. |
 | Slowmode | **done** | Per channel, seconds; bypassed by Manage Messages. |
 | Audit log | **done** | Guild changes, roles, channels, permissions, invites, kicks, bans, webhooks, commands. |
-| Timeout (mute) members | **partial** | `MODERATE_MEMBERS` permission exists; no timeout action yet. |
-| Auto-mod (blocked words, spam, mention limits) | **missing** | — |
+| Timeout (mute) members | **done** | Member menu → Timeout… (1–40320 minutes, optional reason) needs Moderate Members; timed-out members are blocked from sending messages and reacting with a clear error until it expires or a mod removes it (Server Settings → Moderation → Timeouts). Owner and admins are protected; audit log records TIMEOUT_MEMBER / TIMEOUT_REMOVE. |
+| Auto-mod (blocked words, spam, mention limits) | **done** | Server Settings → Moderation → AutoMod (needs Manage Server): on/off, blocked words (one per line), block invite links, max mentions, max messages per time window. Blocked sends get 403/429 with the reason; audit log records AUTOMOD_UPDATE. |
 | Reports / member screening | **missing** | — |
 
 ## 17. Server discovery
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Public server directory | **missing** | — |
-| Discovery filters / categories | **missing** | — |
+| Public server directory | **done** | `GET /api/discover` (search `q`, filter `tag`), Explore Servers modal in the app; shows member count, tags and Join/Joined. |
+| Discovery filters / categories | **partial** | Free-text search and tag filter work; fixed Discord-style categories are not included. |
 
 ## 18. Profile settings
 
@@ -239,6 +240,5 @@ See `docs/bot-workflow.md` for how the existing bot connects.
 ## Next pass (highest value first)
 
 1. TURN server for internet voice calls; camera video; Nexus Screen APK on the same signalling.
-2. Browser notifications + sounds wired to the notification settings.
-3. Auto-mod, timeouts, reports; server discovery; invite landing page.
-4. Bot interaction responses (buttons/menus) on top of the event stream.
+2. Reports / member screening; per-channel notification overrides; vanity URLs.
+3. Bot interaction responses (buttons/menus) on top of the event stream; web push while the app is closed.

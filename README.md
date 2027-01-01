@@ -59,6 +59,12 @@ Two-factor login (TOTP, any authenticator app) can be turned on in My Account.
 - **Friends and DMs**: friend requests (accept/decline/cancel), direct messages, group DMs.
 - **Accounts**: sign-in and sign-up with an invite code, scrypt-hashed passwords, 30-day
   session cookies, optional TOTP two-factor login, password change, log out.
+- **Notifications**: browser notifications and WebAudio sounds for mentions, replies and DMs,
+  wired to the notification settings, plus an unread count in the tab title.
+- **Moderation**: AutoMod (blocked words, invite links, mention limit, flood limit) and member
+  timeouts, both enforced on the server and recorded in the audit log.
+- **Discovery and invites**: public server listing with search and tags, Explore Servers
+  modal, and a join page at `/invite/<code>`.
 - **Roles and permissions**: full role editor, channel and category overwrites with
   inheritance, and server-side enforcement on every API route.
 - **Moderation**: kick, ban, unban, audit log, slowmode.
@@ -97,7 +103,10 @@ Two-factor login (TOTP, any authenticator app) can be turned on in My Account.
 | POST | `/api/categories`, `/api/categories/<id>` | Categories; PATCH/DELETE. |
 | POST/GET | `/api/guilds`, `/api/guilds/<id>` | Servers; PATCH/DELETE. |
 | GET/POST/PATCH/DELETE | `/api/guilds/<id>/roles...` | Roles and role members. |
-| GET/POST | `/api/guilds/<id>/invites`, `/api/invites/<code>` | Invites and joining. |
+| GET/POST | `/api/guilds/<id>/invites`, `/api/invites/<code>` | Invites and joining; `/invite/<code>` is the landing page. |
+| GET/PUT | `/api/guilds/<id>/automod` | AutoMod settings (Manage Server). |
+| GET/POST/DELETE | `/api/guilds/<id>/timeouts` | List, add and remove member timeouts (Moderate Members). |
+| GET | `/api/discover`, `POST /api/discover/<id>/join` | Public server listing and join. |
 | DELETE | `/api/guilds/<id>/members/<memberId>` | Kick. |
 | GET/POST/DELETE | `/api/guilds/<id>/bans` | Ban list, ban, unban. |
 | GET | `/api/guilds/<id>/audit-log` | Audit log. |

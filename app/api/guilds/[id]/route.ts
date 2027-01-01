@@ -32,6 +32,8 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
         icon: typeof data.icon === "string" ? data.icon : undefined,
         description: typeof data.description === "string" ? data.description : undefined,
         color: typeof data.color === "string" ? data.color : undefined,
+        discoverable: typeof data.discoverable === "boolean" ? data.discoverable : undefined,
+        tags: Array.isArray(data.tags) ? data.tags : undefined,
       },
       actorId(req),
     );

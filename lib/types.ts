@@ -117,6 +117,26 @@ export type Guild = {
   ownerId: string;
   description: string;
   createdAt: string;
+  /** Listed in Server Discovery. */
+  discoverable?: boolean;
+  tags?: string[];
+};
+
+export type AutoModConfig = {
+  enabled: boolean;
+  blockedWords: string[];
+  mentionLimit: number;
+  inviteLinks: boolean;
+  spamWindowSec: number;
+  spamLimit: number;
+};
+
+export type Timeout = {
+  guildId: string;
+  memberId: string;
+  until: string;
+  by: string;
+  reason: string;
 };
 
 export type Invite = {
@@ -307,6 +327,8 @@ export type Store = {
   commands: SlashCommand[];
   accounts: Account[];
   sessions: Session[];
+  automod: Record<string, AutoModConfig>;
+  timeouts: Timeout[];
   nextId: number;
 };
 
@@ -330,6 +352,8 @@ export type Bootstrap = {
   notifications: Notification[];
   settings: UserSettings;
   commands: SlashCommand[];
+  automod: Record<string, AutoModConfig>;
+  timeouts: Timeout[];
   unreadByChannel: Record<string, number>;
   myGuildIds: string[];
   /** Effective guild-level permissions for the viewer, by guild id. */

@@ -255,6 +255,88 @@ async function main() {
   await lp.screenshot({ path: path.join(OUT, "phone-account.png") });
   await loginCtx.close();
 
+  // ---------------- Invite landing page + Server Discovery ----------------
+  {
+    const invCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const ip = await invCtx.newPage();
+    ip.on("pageerror", (e) => errors.push(`invite pageerror: ${e.message}`));
+    await ip.goto(URL + "/invite/nexus", { waitUntil: "domcontentloaded" });
+    const inviteShown = await ip
+      .waitForSelector('[data-testid="invite-join"]', { timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    check("phone: invite landing page shows guild and Join button", inviteShown);
+    const invText = await ip.locator('[data-testid="invite-page"]').innerText().catch(() => "");
+    check("phone: invite page names the server and channel", invText.includes("Nexus") && invText.includes("#general"));
+    const invOverflow = await ip.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    check("phone: invite landing page has no horizontal overflow at 390px", invOverflow);
+    await ip.screenshot({ path: path.join(OUT, "phone-invite.png") });
+    if (inviteShown) {
+      await ip.waitForTimeout(800); // hydrate
+      await ip.locator('[data-testid="invite-join"]').click();
+      const invLanded = await ip
+        .waitForSelector("#nexus-root", { timeout: 20000 })
+        .then(() => true)
+        .catch(() => false);
+      const invPath = await ip.evaluate(() => location.pathname);
+      check("phone: joining from the invite page lands in the app", invLanded && invPath === "/", invPath);
+    }
+    // Bad invite shows a clear error
+    await ip.goto(URL + "/invite/does-not-exist", { waitUntil: "domcontentloaded" });
+    const badInvite = await ip
+      .waitForSelector('[data-testid="invite-error"]', { timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    check("phone: unknown invite shows an error state", badInvite);
+    await invCtx.close();
+
+    // Discovery: list a server, then a non-member joins from the phone drawer.
+    const H = { "content-type": "application/json", "x-nexus-user": "kai" };
+    await fetch(URL + "/api/guilds/g-drift/members/theo", { method: "DELETE", headers: H, body: JSON.stringify({ reason: "phone test reset" }) }).catch(() => {});
+    const listed = await fetch(URL + "/api/guilds/g-drift", { method: "PATCH", headers: H, body: JSON.stringify({ discoverable: true, tags: ["racing", "cars"] }) });
+    check("discovery setup: g-drift listed by kai", listed.ok);
+    const discCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      extraHTTPHeaders: { "x-nexus-user": "theo" },
+    });
+    const dp = await discCtx.newPage();
+    dp.on("pageerror", (e) => errors.push(`discover pageerror: ${e.message}`));
+    await dp.goto(URL + "/", { waitUntil: "domcontentloaded" });
+    await dp.waitForSelector('[data-testid="mobile-bottom-nav"]', { timeout: 20000 });
+    await dp.waitForTimeout(1200);
+    await dp.locator('[data-testid="mobile-tab-servers"]').click();
+    await dp.waitForSelector('[data-testid="drawer-discover"]', { timeout: 10000 });
+    await dp.locator('[data-testid="drawer-discover"]').click();
+    const card = await dp
+      .waitForSelector('[data-testid="discover-card-g-drift"]', { timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    check("phone: Explore Servers lists the public server for a non-member", card);
+    const discOverflow = await dp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    check("phone: discovery modal has no horizontal overflow at 390px", discOverflow);
+    await dp.screenshot({ path: path.join(OUT, "phone-discover.png") });
+    if (card) {
+      await dp.locator('[data-testid="discover-join-g-drift"]').click();
+      const joined = await dp
+        .waitForFunction(
+          () => fetch("/api/bootstrap").then((r) => r.json()).then((b) => b.myGuildIds.includes("g-drift")),
+          null,
+          { timeout: 15000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+      check("phone: joining from Explore Servers adds the server to my list", joined);
+      const modalGone = await dp
+        .waitForSelector('[data-testid="discover-modal"]', { state: "detached", timeout: 8000 })
+        .then(() => true)
+        .catch(() => false);
+      check("phone: discovery modal closes after joining", modalGone);
+    }
+    await discCtx.close();
+  }
+
   // ---------------- Voice + WebRTC: two members in one voice channel ----------------
   // Uses headless fake microphones. Both pages join voice-lounge and must exchange audio.
   const vA = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["microphone"] });

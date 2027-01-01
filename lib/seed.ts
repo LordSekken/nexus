@@ -370,6 +370,11 @@ export function seed(): Store {
     { id: "c6", guildId: "g-nexus", name: "rules", description: "Show the server rules", response: "1. Be cool. 2. No spam. 3. Ask before you ping.", createdBy: "me" },
   ];
 
+  const automod = {
+    "g-nexus": { enabled: false, blockedWords: [], mentionLimit: 0, inviteLinks: false, spamWindowSec: 10, spamLimit: 0 },
+    "g-drift": { enabled: false, blockedWords: [], mentionLimit: 0, inviteLinks: false, spamWindowSec: 10, spamLimit: 0 },
+  };
+
   const accounts: Account[] = members
     .filter((m) => !m.bot)
     .map((m) => ({
@@ -402,6 +407,8 @@ export function seed(): Store {
     commands,
     accounts,
     sessions: [],
+    automod,
+    timeouts: [],
     nextId: 100,
   };
 }

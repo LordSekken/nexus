@@ -6,7 +6,8 @@ import { useApp, type SettingsScreen } from "./AppContext";
 import PermissionMatrix from "./settings/PermissionMatrix";
 import { PERMISSIONS, PERM_GROUPS } from "@/lib/permissions";
 import { shortTime } from "@/lib/client";
-import type { AuditEntry, Ban, Invite, Presence } from "@/lib/types";
+import type { AuditEntry, AutoModConfig, Ban, Invite, Presence } from "@/lib/types";
+import { notificationPermission, playPing, requestNotificationPermission, type NotifyPermission } from "./notify";
 
 type Props = {
   stack: SettingsScreen[];
@@ -458,6 +459,7 @@ function UserScreen({ section }: { section: string }) {
           <Toggle label="Direct message sounds" checked={n.dmSounds} onChange={(v) => void saveSettings({ notifications: { ...n, dmSounds: v } })} />
           <Toggle label="Unread badge" checked={n.unreadBadge} onChange={(v) => void saveSettings({ notifications: { ...n, unreadBadge: v } })} />
         </Card>
+        <BrowserNotificationCard />
       </div>
     );
   }
@@ -1010,7 +1012,8 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
               </button>
             ))}
         </Card>
-        <p className="text-xs text-muted">Auto-mod (blocked words, spam filters) and timeouts are listed as missing in docs/discord-feature-workflow.md.</p>
+        <AutoModCard guildId={guildId} />
+        <TimeoutsCard guildId={guildId} />
       </div>
     );
   }
@@ -1345,6 +1348,21 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
           <Field label="Banner colour">
             <input type="color" value={form.color ?? guild.color} onChange={(e) => setForm({ ...form, color: e.target.value })} className="mt-1 h-9 w-24 rounded bg-input" />
           </Field>
+          <Toggle
+            label="List in Server Discovery"
+            hint="Anyone can find this server in Explore Servers and join it."
+            checked={(form.discoverable ?? (guild.discoverable ? "1" : "")) === "1"}
+            onChange={(v) => setForm({ ...form, discoverable: v ? "1" : "" })}
+          />
+          <Field label="Discovery tags (comma separated)">
+            <input
+              value={form.tags ?? (guild.tags ?? []).join(", ")}
+              onChange={(e) => setForm({ ...form, tags: e.target.value })}
+              placeholder="gaming, friends"
+              data-testid="server-tags"
+              className={inputCls}
+            />
+          </Field>
           <button
             type="button"
             className={btnCls}
@@ -1352,7 +1370,15 @@ function GuildScreen({ screen, push, onClose }: { screen: Extract<SettingsScreen
               const res = await fetch(`/api/guilds/${guildId}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ description: form.description ?? guild.description, color: form.color ?? guild.color }),
+                body: JSON.stringify({
+                  description: form.description ?? guild.description,
+                  color: form.color ?? guild.color,
+                  discoverable: (form.discoverable ?? (guild.discoverable ? "1" : "")) === "1",
+                  tags: (form.tags ?? (guild.tags ?? []).join(", "))
+                    .split(",")
+                    .map((t) => t.trim())
+                    .filter(Boolean),
+                }),
               });
               if (res.ok) {
                 toast("Server profile saved");
@@ -2132,6 +2158,177 @@ function TwoFactorCard() {
           </button>
         </div>
       )}
+    </Card>
+  );
+}
+
+function BrowserNotificationCard() {
+  const [perm, setPerm] = useState<NotifyPermission>("unsupported");
+  useEffect(() => {
+    setPerm(notificationPermission());
+  }, []);
+  return (
+    <Card title="Browser notifications">
+      <p className="mb-2 text-sm text-muted">
+        {perm === "granted"
+          ? "Browser notifications are allowed. Mentions, replies and direct messages show a notification and play a sound when the matching switches above are on."
+          : perm === "denied"
+            ? "Notifications are blocked for this site in your browser settings. Allow them in the address bar or site settings."
+            : perm === "unsupported"
+              ? "This browser does not support desktop notifications."
+              : "Allow Nexus to show desktop notifications for mentions, replies and direct messages."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {perm !== "granted" && perm !== "unsupported" && (
+          <button
+            type="button"
+            data-testid="enable-browser-notifications"
+            className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-white"
+            onClick={async () => setPerm(await requestNotificationPermission())}
+          >
+            Enable browser notifications
+          </button>
+        )}
+        <button
+          type="button"
+          data-testid="test-sound"
+          className="rounded bg-input px-3 py-1.5 text-sm text-primary"
+          onClick={() => playPing("mention")}
+        >
+          Play test sound
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+function AutoModCard({ guildId }: { guildId: string }) {
+  const { boot, refresh, toast, canGuild } = useApp();
+  const canEdit = canGuild(guildId, "MANAGE_GUILD");
+  const cfg: AutoModConfig = boot.automod?.[guildId] ?? {
+    enabled: false,
+    blockedWords: [],
+    mentionLimit: 0,
+    inviteLinks: false,
+    spamWindowSec: 10,
+    spamLimit: 0,
+  };
+  const [enabled, setEnabled] = useState(cfg.enabled);
+  const [words, setWords] = useState(cfg.blockedWords.join("\n"));
+  const [inviteLinks, setInviteLinks] = useState(cfg.inviteLinks);
+  const [mentionLimit, setMentionLimit] = useState(String(cfg.mentionLimit));
+  const [spamLimit, setSpamLimit] = useState(String(cfg.spamLimit));
+  const [spamWindowSec, setSpamWindowSec] = useState(String(cfg.spamWindowSec));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const next: AutoModConfig = boot.automod?.[guildId] ?? cfg;
+    setEnabled(next.enabled);
+    setWords(next.blockedWords.join("\n"));
+    setInviteLinks(next.inviteLinks);
+    setMentionLimit(String(next.mentionLimit));
+    setSpamLimit(String(next.spamLimit));
+    setSpamWindowSec(String(next.spamWindowSec));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guildId]);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/guilds/${guildId}/automod`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled,
+          blockedWords: words.split(/[\n,]/),
+          inviteLinks,
+          mentionLimit: Number(mentionLimit) || 0,
+          spamLimit: Number(spamLimit) || 0,
+          spamWindowSec: Number(spamWindowSec) || 10,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        toast("AutoMod saved");
+        await refresh();
+      } else toast(data.error ?? "You need Manage Server to change AutoMod");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title="AutoMod">
+      <p className="mb-2 text-xs text-muted">
+        {canEdit
+          ? "Blocked messages are rejected when someone sends them. Put one word or phrase per line."
+          : "You need Manage Server to change AutoMod."}
+      </p>
+      <Toggle label="AutoMod on" checked={enabled} onChange={(v) => canEdit && setEnabled(v)} />
+      <Toggle label="Block invite links" checked={inviteLinks} onChange={(v) => canEdit && setInviteLinks(v)} />
+      <Field label="Blocked words (one per line)">
+        <textarea
+          value={words}
+          onChange={(e) => setWords(e.target.value)}
+          rows={3}
+          disabled={!canEdit}
+          data-testid="automod-words"
+          className={inputCls}
+          placeholder={"badword\nscam link"}
+        />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Max mentions (0 = off)">
+          <input value={mentionLimit} onChange={(e) => setMentionLimit(e.target.value)} inputMode="numeric" disabled={!canEdit} className={inputCls} />
+        </Field>
+        <Field label="Max messages per window (0 = off)">
+          <input value={spamLimit} onChange={(e) => setSpamLimit(e.target.value)} inputMode="numeric" disabled={!canEdit} className={inputCls} />
+        </Field>
+        <Field label="Spam window (seconds)">
+          <input value={spamWindowSec} onChange={(e) => setSpamWindowSec(e.target.value)} inputMode="numeric" disabled={!canEdit} className={inputCls} />
+        </Field>
+      </div>
+      <button type="button" onClick={() => void save()} disabled={!canEdit || busy} data-testid="automod-save" className={btnCls}>
+        {busy ? "Saving…" : "Save AutoMod"}
+      </button>
+    </Card>
+  );
+}
+
+function TimeoutsCard({ guildId }: { guildId: string }) {
+  const { boot, refresh, toast, canGuild } = useApp();
+  const canMod = canGuild(guildId, "MODERATE_MEMBERS");
+  const now = Date.now();
+  const timeouts = boot.timeouts.filter((t) => t.guildId === guildId && new Date(t.until).getTime() > now);
+  return (
+    <Card title="Timeouts">
+      <p className="mb-2 text-xs text-muted">
+        Timeout a member from the member list (right-click → Timeout…). Timed-out members cannot send messages or react.
+      </p>
+      <div data-testid="timeouts-list">
+        {timeouts.length === 0 && <p className="text-sm text-muted">No active timeouts.</p>}
+        {timeouts.map((t) => (
+          <div key={t.memberId} className="flex items-center gap-2 border-b border-[var(--c-divider)] py-2 last:border-b-0">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-primary">{boot.members.find((m) => m.id === t.memberId)?.name ?? t.memberId}</p>
+              <p className="text-xs text-muted">
+                Until {new Date(t.until).toLocaleString()} · by {boot.members.find((m) => m.id === t.by)?.name ?? t.by}
+                {t.reason ? ` · ${t.reason}` : ""}
+              </p>
+            </div>
+            {canMod && (
+              <button
+                type="button"
+                className={btnAlt}
+                onClick={async () => {
+                  const res = await fetch(`/api/guilds/${guildId}/timeouts?memberId=${encodeURIComponent(t.memberId)}`, { method: "DELETE" });
+                  if (!res.ok) toast("Could not remove the timeout");
+                  await refresh();
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
     </Card>
   );
 }

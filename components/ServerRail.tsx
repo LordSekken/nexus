@@ -1,6 +1,6 @@
 "use client";
 
-import { Compass, Plus } from "@/components/icons";
+import { Compass, Plus, Search } from "@/components/icons";
 import { useApp } from "./AppContext";
 import { initials, textOn } from "@/lib/avatar";
 import type { Guild } from "@/lib/types";
@@ -97,6 +97,17 @@ export default function ServerRail({ activeGuildId, onHome, onSelect }: Props) {
           style={{ background: "var(--c-side)" }}
         >
           <Plus size={22} />
+        </button>
+        <button
+          type="button"
+          onClick={() => openModal({ kind: "discover" })}
+          aria-label="Explore public servers"
+          title="Explore public servers"
+          data-testid="open-discover"
+          className="flex h-12 w-12 items-center justify-center rounded-2xl text-primary transition-all hover:rounded-xl hover-selected ring-accent"
+          style={{ background: "var(--c-side)" }}
+        >
+          <Search size={20} />
         </button>
         <button
           type="button"

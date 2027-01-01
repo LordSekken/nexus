@@ -72,6 +72,42 @@ export default function MembersPanel({ guildId, channelId }: Props) {
         },
       });
     }
+    if (canGuild(guildId, "MODERATE_MEMBERS") && m.id !== boot.me) {
+      const active = boot.timeouts.find(
+        (t) => t.guildId === guildId && t.memberId === m.id && new Date(t.until).getTime() > Date.now(),
+      );
+      if (active) {
+        items.push({
+          label: "Remove timeout",
+          onClick: async () => {
+            const res = await fetch(`/api/guilds/${guildId}/timeouts?memberId=${encodeURIComponent(m.id)}`, {
+              method: "DELETE",
+            });
+            toast(res.ok ? `Timeout removed from ${m.name}` : "Could not remove the timeout");
+            await refresh();
+          },
+        });
+      } else {
+        items.push({
+          label: "Timeout…",
+          onClick: async () => {
+            const answer = window.prompt(`Timeout ${m.name}. Minutes (1–40320) and optional reason:`, "10 ");
+            if (answer === null) return;
+            const parts = answer.trim().split(/\s+/);
+            const minutes = Number(parts[0]);
+            const reason = parts.slice(1).join(" ");
+            const res = await fetch(`/api/guilds/${guildId}/timeouts`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ memberId: m.id, minutes, reason }),
+            });
+            const data = (await res.json().catch(() => ({}))) as { error?: string };
+            toast(res.ok ? `${m.name} is timed out for ${minutes} min` : data.error ?? "Could not time out that member");
+            await refresh();
+          },
+        });
+      }
+    }
     if (items.length > 1) openMenu({ x, y, items });
   };
 
@@ -97,6 +133,8 @@ export default function MembersPanel({ guildId, channelId }: Props) {
           {g.members.map((m) => {
             const p = presenceOf(m);
             const role = roleFor(m);
+            const timedOut =
+              isGuild && boot.timeouts.some((t) => t.guildId === guildId && t.memberId === m.id && new Date(t.until).getTime() > Date.now());
             return (
               <button
                 key={m.id}
@@ -120,6 +158,14 @@ export default function MembersPanel({ guildId, channelId }: Props) {
                     {m.id === boot.me && <span className="text-[11px] text-muted">(you)</span>}
                     {m.bot && (
                       <span className="rounded bg-accent px-1 text-[10px] font-semibold leading-4 text-white">BOT</span>
+                    )}
+                    {timedOut && (
+                      <span
+                        title="Timed out"
+                        className="rounded bg-[var(--c-dnd)] px-1 text-[10px] font-semibold leading-4 text-white"
+                      >
+                        TIMEOUT
+                      </span>
                     )}
                   </span>
                   {(m.status || (m.bot && m.role)) && (

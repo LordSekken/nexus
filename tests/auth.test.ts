@@ -89,6 +89,7 @@ describe("accounts, sessions, signup and 2FA", () => {
     const kaiBoot = await get(bootstrapGET, "/api/bootstrap", kaiCookie);
     expect(kaiBoot.data.me).toBe("kai");
     expect(kaiBoot.data.myGuildIds).toContain("g-nexus");
+    expect((kaiBoot.data.settings as { email: string }).email).toBe("kai@nexus.local");
   });
 
   it("rejects bad credentials and falls back to the demo user without a cookie", async () => {

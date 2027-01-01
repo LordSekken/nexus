@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "@/components/icons";
 import { useApp, type ModalState } from "./AppContext";
 import Avatar, { presenceOf, presenceLabel } from "./Avatar";
+import DiscoverModal from "./DiscoverModal";
 
 type Props = {
   modal: ModalState;
@@ -48,6 +49,8 @@ export default function ModalHost({ modal, onClose }: Props) {
       return <ProfileModal memberId={modal.memberId} guildId={modal.guildId} onClose={onClose} />;
     case "create-group-dm":
       return <CreateGroupDmModal onClose={onClose} />;
+    case "discover":
+      return <DiscoverModal onClose={onClose} />;
     default:
       return null;
   }
@@ -280,8 +283,9 @@ function InviteModal({ guildId, channelId, onClose }: { guildId: string; channel
           });
           const data = (await res.json().catch(() => ({}))) as { invite?: { code: string }; error?: string };
           if (res.ok && data.invite) {
-            await navigator.clipboard?.writeText(data.invite.code).catch(() => {});
-            toast(`Invite code /${data.invite.code} created and copied`);
+            const link = `${window.location.origin}/invite/${data.invite.code}`;
+            await navigator.clipboard?.writeText(link).catch(() => {});
+            toast(`Invite link /invite/${data.invite.code} created and copied`);
             await refresh();
           } else toast(data.error ?? "Could not create invite");
         }}
@@ -295,7 +299,15 @@ function InviteModal({ guildId, channelId, onClose }: { guildId: string; channel
         {invites.length === 0 && <p className="text-sm text-muted">No active invites.</p>}
         {invites.map((inv) => (
           <div key={inv.code} className="flex items-center gap-2 rounded px-1 py-1.5 text-sm hover-row">
-            <code className="rounded bg-input px-1.5 py-0.5 text-accent">/{inv.code}</code>
+            <a
+              href={`/invite/${inv.code}`}
+              target="_blank"
+              rel="noreferrer"
+              title="Open the invite landing page"
+              className="rounded bg-input px-1.5 py-0.5 text-accent hover:underline"
+            >
+              /invite/{inv.code}
+            </a>
             <span className="text-xs text-muted">
               {inv.uses} uses{inv.maxUses ? ` / ${inv.maxUses}` : ""}
             </span>
@@ -303,8 +315,8 @@ function InviteModal({ guildId, channelId, onClose }: { guildId: string; channel
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(inv.code).catch(() => {});
-                  toast("Invite code copied");
+                  void navigator.clipboard?.writeText(`${window.location.origin}/invite/${inv.code}`).catch(() => {});
+                  toast("Invite link copied");
                 }}
                 className="rounded bg-input px-2 py-1 text-xs text-primary"
               >
